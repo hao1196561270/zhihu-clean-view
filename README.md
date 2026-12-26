@@ -44,4 +44,4 @@
 
 ## 许可
 
-MIT
+[MIT + NO CLAUDE License (MITNC-1.0)](LICENSE) — 依据 [the-shop/mitnc](https://github.com/the-shop/mitnc) 的 MITNC-1.0 文本，排除 Anthropic, PBC 及其关联方与相关自动化系统的使用；独立第三方可正常使用。
