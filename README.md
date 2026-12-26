@@ -12,7 +12,9 @@
 ## 安装
 
 1. 安装 [Tampermonkey](https://www.tampermonkey.net/)（或兼容的用户脚本管理器）。
-2. 在 Tampermonkey 中新建脚本，粘贴本仓库 `zhihu-clean-view.user.js` 的全部内容并保存；也可以直接打开该文件的 GitHub Raw 链接安装。
+2. 任选一种方式安装脚本：
+   - **GreasyFork 一键安装（推荐）**：[知乎净界 / Zhihu Clean View](https://greasyfork.org/zh-CN/scripts/613100-知乎净界-zhihu-clean-view)，在脚本页面点击「安装此脚本」，后续可自动接收更新。
+   - **GitHub Raw 安装**：直接打开 [`zhihu-clean-view.user.js`](https://raw.githubusercontent.com/hao1196561270/zhihu-clean-view/main/zhihu-clean-view.user.js) 按提示安装，或在 Tampermonkey 中新建脚本并粘贴文件全部内容后保存。
 3. 打开 `https://www.zhihu.com/`，左下角出现 `⚙` 即表示生效。
 
 ## 设置面板
