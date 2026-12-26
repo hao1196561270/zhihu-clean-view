@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         知乎净界 / Zhihu Clean View
 // @name:zh-CN   知乎净界
-// @version      2.6.0
+// @version      2.6.1
 // @description  隐藏知乎两侧栏/热榜/看山/知乎直答，拓宽主内容并支持点击空白收起回答
 // @match        *://www.zhihu.com/*
 // @run-at       document-end
@@ -180,7 +180,15 @@
             style.id = STYLE_ID;
             (document.head || document.documentElement).appendChild(style);
         }
-        const rules = [];
+        const rules = [
+            `
+                .Search-container .RichContent.is-collapsed .RichContent-inner,
+                .SearchMain .RichContent.is-collapsed .RichContent-inner {
+                    max-height: none !important;
+                    margin-bottom: 4px !important;
+                }
+            `
+        ];
 
         if (OPTIONS.hideLeftNav) {
             rules.push(`
