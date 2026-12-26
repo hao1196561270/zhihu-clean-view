@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         知乎净界 / Zhihu Clean View
 // @name:zh-CN   知乎净界
-// @version      2.7.2
+// @version      2.8.0
 // @description  知乎界面净化：全功能独立开关面板，隐藏两侧栏/直答/广告/卡片/看山/热榜，可调主内容宽度并支持点击空白收起回答
 // @match        *://www.zhihu.com/*
 // @run-at       document-end
@@ -387,6 +387,146 @@
         return false;
     }
 
+    const CARD_SELECTOR = '.SearchResult-Card, .TopstoryItem';
+    let isProgrammaticAction = false;
+    let suppressAutoExpand = false;
+    let lastHrefForAutoExpand = location.href;
+
+    function markedLoop(selector, attr, shouldHide, predicate, rootOnlyCards) {
+        for (const el of document.querySelectorAll(selector)) {
+            if (el.closest('#' + PANEL_ID) || el.id === TOGGLE_ID) continue;
+            if (!shouldHide) {
+                if (el.hasAttribute(attr)) {
+                    el.removeAttribute(attr);
+                    el.style.removeProperty('display');
+                }
+                continue;
+            }
+            const hit = predicate(el);
+            if (hit) {
+                if (!el.hasAttribute(attr)) el.setAttribute(attr, '1');
+                if (el.style.getPropertyValue('display') !== 'none' || el.style.getPropertyPriority('display') !== 'important') {
+                    el.style.setProperty('display', 'none', 'important');
+                }
+            } else if (el.hasAttribute(attr)) {
+                el.removeAttribute(attr);
+                el.style.removeProperty('display');
+            }
+        }
+    }
+
+    function hasSaltContent(el) {
+        return !!(el.querySelector('.KfeCollection-PcCollegeCard-wrapper, .KfeCollection-PcCollegeCard') ||
+            el.querySelector('a[href*="/kvip/"], a[href*="/market/paid_column"], a[href*="/market/content/"]'));
+    }
+
+    function isAdCard(card) {
+        if (hasSaltContent(card)) return false;
+        if (card.querySelector('[data-za-detail-view-path-module="Ad"]')) return true;
+        if (card.querySelector('[class*="Pc-word-ads"]')) return true;
+        if (card.getAttribute('data-za-detail-view-path-is_ad') === 'true' ||
+            card.querySelector('[data-za-detail-view-path-is_ad="true"]')) return true;
+        for (const b of card.querySelectorAll('span, div')) {
+            if (b.children.length === 0 && b.textContent && b.textContent.trim() === '广告') return true;
+        }
+        return false;
+    }
+
+    function isUserCard(card) {
+        if (card.querySelector('.AnswerItem, .ArticleItem, .PinItem, .ZvideoItem, a.TopicLink, a.ColumnLink')) return false;
+        if (card.querySelector('.UserLink, [class*="UserItem"]')) return true;
+        return !!card.querySelector('a[href*="/people/"]');
+    }
+
+    function isQuestionCard(card) {
+        if (card.querySelector('.AnswerItem, .ArticleItem, .PinItem, .ZvideoItem, .UserLink')) return false;
+        if (card.querySelector('.QuestionItem, [class*="QuestionCard"]')) return true;
+        if (card.querySelector('a[href*="/answer/"]')) return false;
+        for (const a of card.querySelectorAll('a[href*="/question/"]')) {
+            const href = a.getAttribute('href') || '';
+            if (/^(\/\/www\.zhihu\.com|https?:\/\/www\.zhihu\.com)?\/question\/\d+\/?([?#].*)?$/.test(href)) return true;
+        }
+        return false;
+    }
+
+    function isTopicOrCircleCard(card) {
+        if (card.querySelector('a.TopicLink')) return true;
+        if (card.querySelector('[class*="TopicItem"]') && !card.querySelector('.AnswerItem, .ArticleItem')) return true;
+        if (!card.querySelector('.ContentItem') && /圈子简介[：:]|进入圈子/.test(card.textContent || '')) return true;
+        return false;
+    }
+
+    function isVideoPinCard(card) {
+        return !!(card.querySelector('.ZvideoItem, .PinItem') ||
+            card.querySelector('a[href*="/zvideo/"], a[href*="/pin/"]'));
+    }
+
+    function isRendered(el) {
+        if (!(el instanceof HTMLElement)) return false;
+        if (!el.getClientRects().length) return false;
+        const r = el.getBoundingClientRect();
+        if (r.width <= 0 || r.height <= 0) return false;
+        for (let p = el; p && p !== document.documentElement; p = p.parentElement) {
+            if (p.id === PANEL_ID || p.id === TOGGLE_ID) return false;
+            const cs = window.getComputedStyle(p);
+            if (cs.display === 'none' || cs.visibility === 'hidden') return false;
+        }
+        return true;
+    }
+
+    function syncPageHeader(width) {
+        for (const ph of document.querySelectorAll('.PageHeader')) {
+            if (!ph.querySelector('.SearchTabs')) continue;
+            if (!OPTIONS.centerContent || OPTIONS.hideSearchTopTabs) {
+                if (ph.dataset.zcvHeaderFixed === '1') {
+                    ph.style.removeProperty('left');
+                    ph.style.removeProperty('right');
+                    ph.style.removeProperty('margin-left');
+                    ph.style.removeProperty('margin-right');
+                    ph.style.removeProperty('width');
+                    ph.style.removeProperty('max-width');
+                    delete ph.dataset.zcvHeaderFixed;
+                }
+                continue;
+            }
+            let targetX = Math.max(0, (window.innerWidth - width) / 2);
+            let targetW = width;
+            const sm = document.querySelector('.SearchMain');
+            if (sm && sm.getClientRects().length && sm.getBoundingClientRect().width > 100) {
+                const r = sm.getBoundingClientRect();
+                targetX = r.left;
+                targetW = r.width;
+            }
+            const cs = window.getComputedStyle(ph);
+            const curLeft = parseFloat(cs.left) || 0;
+            const rect = ph.getBoundingClientRect();
+            const newLeft = Math.round((curLeft + (targetX - rect.left)) * 100) / 100;
+            if (ph.dataset.zcvHeaderFixed !== '1' || Math.abs(rect.left - targetX) > 1 || Math.abs(rect.width - targetW) > 1) {
+                ph.style.setProperty('margin-left', '0px', 'important');
+                ph.style.setProperty('margin-right', '0px', 'important');
+                ph.style.setProperty('right', 'auto', 'important');
+                ph.style.setProperty('left', newLeft + 'px', 'important');
+                ph.style.setProperty('width', Math.round(targetW) + 'px', 'important');
+                ph.style.setProperty('max-width', Math.round(targetW) + 'px', 'important');
+                ph.dataset.zcvHeaderFixed = '1';
+            }
+        }
+        for (const tabs of document.querySelectorAll('.SearchTabs')) {
+            const p = tabs.parentElement;
+            if (!p || p === document.body || p.id === 'root') continue;
+            if (p.children.length !== 1) continue;
+            const shouldHide = OPTIONS.hideSearchTopTabs;
+            if (shouldHide) {
+                if (!p.hasAttribute('data-zcv-tabs-wrap')) p.setAttribute('data-zcv-tabs-wrap', '1');
+            } else if (p.hasAttribute('data-zcv-tabs-wrap')) {
+                p.removeAttribute('data-zcv-tabs-wrap');
+            }
+        }
+        if (!OPTIONS.hideSearchTopTabs) {
+            for (const p of document.querySelectorAll('[data-zcv-tabs-wrap]')) p.removeAttribute('data-zcv-tabs-wrap');
+        }
+    }
+
     function apply(force) {
         if (redirectZhidaSearch()) return;
         let style = document.getElementById(STYLE_ID);
@@ -397,13 +537,30 @@
         }
         const rules = [];
         const width = OPTIONS.contentWidth || 1000;
+        rules.push(`:root { --zhihu-clean-width: ${width}px; }`);
+        rules.push('[data-zcv-tabs-wrap] { display: none !important; }');
 
         if (OPTIONS.fixExcerptOverlap) {
             rules.push(`
-                .Search-container .RichContent.is-collapsed .RichContent-inner,
-                .SearchMain .RichContent.is-collapsed .RichContent-inner {
+                body .RichContent.is-collapsed { padding-bottom: 0 !important; }
+                body .RichContent.is-collapsed .RichContent-inner {
                     max-height: none !important;
-                    margin-bottom: 4px !important;
+                    overflow: visible !important;
+                    margin-bottom: 0 !important;
+                }
+                body .RichContent.is-collapsed button.ContentItem-more {
+                    position: static !important;
+                    float: none !important;
+                    margin-left: 4px !important;
+                    margin-right: 0 !important;
+                    margin-bottom: 0 !important;
+                    transform: none !important;
+                }
+                body .RichContent.is-collapsed span:has(> button.ContentItem-more) {
+                    position: static !important;
+                    display: inline !important;
+                    width: auto !important;
+                    margin: 0 !important;
                 }
             `);
         }
@@ -412,6 +569,7 @@
                 [data-za-detail-view-path-module="SideBar"],
                 .GlobalSideBar,
                 .GlobalSideBar-nav,
+                .GlobalSideBar-wrapper,
                 .css-txb60n { display: none !important; }
             `);
         }
@@ -420,24 +578,20 @@
                 .SearchSideBar,
                 .TopstorySideBar,
                 aside.SideBar,
-                .AppHeader + div > aside,
                 main > aside,
                 .SearchMain > aside,
                 .Topstory-container > .Topstory-sidebar,
                 .css-t9zu9r > .css-14mwtba,
                 .Topstory-container > .css-1o4togs,
-                .Topstory-container > div:last-child:not(.Topstory-mainColumn):not(.css-1kj2mk):not(:has(.Topstory-feed)),
                 .Topstory-sidebar,
                 .TopstorySideBar,
                 .HotSearchCard,
-                .RecommendedAuthorsCard,
-                .Topstory-container > .css-1o4togs > .css-18888ld { display: none !important; }
+                .RecommendedAuthorsCard { display: none !important; }
             `);
         }
         if (OPTIONS.hideQuestionSide) {
             rules.push(`
                 .QuestionSideBar,
-                .Question-mainColumn + .Question-sideColumn,
                 .Question-sideColumn { display: none !important; }
             `);
         }
@@ -451,14 +605,25 @@
         }
         if (OPTIONS.hideHotTab) {
             rules.push(`
-                nav a[href="https://www.zhihu.com/hot"],
-                nav a[href^="https://www.zhihu.com/hot?"],
-                nav a[href="/hot"] { display: none !important; }
+                header a[href="https://www.zhihu.com/hot"],
+                header a[href^="https://www.zhihu.com/hot?"],
+                header a[href="/hot"],
+                .LeanAppHeaderBar a[href*="www.zhihu.com/hot"],
+                .LeanAppHeaderBar a[href="/hot"],
+                nav a[href*="www.zhihu.com/hot"],
+                nav a[href="/hot"],
+                [class*="Tabs"] a[href="https://www.zhihu.com/hot"],
+                [class*="Tabs"] a[href="/hot"] { display: none !important; }
             `);
         }
         if (OPTIONS.hideFollowTab) {
             rules.push(`
-                nav a[href="https://www.zhihu.com/follow"],
+                header a[href="https://www.zhihu.com/follow"],
+                header a[href^="https://www.zhihu.com/follow?"],
+                header a[href="/follow"],
+                .LeanAppHeaderBar a[href*="www.zhihu.com/follow"],
+                .LeanAppHeaderBar a[href="/follow"],
+                nav a[href*="www.zhihu.com/follow"],
                 nav a[href="/follow"] { display: none !important; }
             `);
         }
@@ -492,11 +657,13 @@
             rules.push(`
                 .css-114cdez,
                 .css-9x92ah:has([data-testid*="zhida"]),
-                a[href*="zhida.zhihu.com"],
-                a[href*="type=zhida"],
+                a[href*="type=zhida"]:not(.RichContent-EntityWord):not([href*="zhida_source=entity"]),
                 li.Tabs-item:has(a[href*="type=zhida"]),
+                a[href="https://zhida.zhihu.com"]:not(.RichContent-EntityWord),
+                a[href="https://zhida.zhihu.com/"]:not(.RichContent-EntityWord),
+                a[href^="https://zhida.zhihu.com/?"]:not(.RichContent-EntityWord),
                 [data-testid="Button:ignore_entrance_btn"],
-                [data-testid*="zhida"],
+                [data-testid*="zhida"]:not(.RichContent-EntityWord),
                 [data-tooltip*="知乎直答"],
                 [data-tooltip*="知乎直达"],
                 [aria-label*="知乎直答"],
@@ -510,8 +677,7 @@
         if (OPTIONS.hideSearchTopTabs) {
             rules.push(`
                 .SearchTabs,
-                .SearchTabs-actions,
-                .PageHeader:has(.SearchTabs-actions) { display: none !important; }
+                .PageHeader:has(.SearchTabs) { display: none !important; }
             `);
         }
         if (OPTIONS.hideSearchFilter) {
@@ -529,69 +695,29 @@
                 .SearchMain [class*="SearchBar-answer"] { display: none !important; }
             `);
         }
-        if (OPTIONS.hideAd) {
-            rules.push(`
-                [data-za-detail-view-path-is_ad="true"],
-                .SearchResult-Card:has([data-za-detail-view-path-is_ad="true"]),
-                .TopstoryItem:has([data-za-detail-view-path-is_ad="true"]),
-                [class*="Pc-word-ads"],
-                [data-za-detail-view-path-module="Ad"] { display: none !important; }
-            `);
-        }
-        if (OPTIONS.hideRelatedSearch) {
-            rules.push(`
-                .RelevantQuery,
-                .SearchResult-Card:has(.RelevantQuery),
-                .List-item:has(.RelevantQuery) { display: none !important; }
-            `);
-        }
-        if (OPTIONS.hideSaltCard) {
-            rules.push(`
-                .KfeCollection-PcCollegeCard-wrapper,
-                .SearchResult-Card:has(.KfeCollection-PcCollegeCard-wrapper),
-                .TopstoryItem:has(.KfeCollection-PcCollegeCard-wrapper),
-                .List-item:has(.KfeCollection-PcCollegeCard-wrapper) { display: none !important; }
-            `);
-        }
-        if (OPTIONS.hideArticleCard) {
-            rules.push(`
-                .SearchResult-Card:has(.ArticleItem),
-                .List-item:has(.ArticleItem),
-                .TopstoryItem:has(.ArticleItem) { display: none !important; }
-            `);
-        }
-        if (OPTIONS.hideVideoPinCard) {
-            rules.push(`
-                .SearchResult-Card:has(.ZvideoItem),
-                .SearchResult-Card:has(a[href*="/zvideo/"]),
-                .SearchResult-Card:has(a[href*="/pin/"]),
-                .TopstoryItem:has(.ZvideoItem),
-                .TopstoryItem:has(a[href*="/zvideo/"]),
-                .TopstoryItem:has(a[href*="/pin/"]) { display: none !important; }
-            `);
-        }
-        if (OPTIONS.hideQuestionCard) {
-            rules.push(`
-                .SearchResult-Card:has(.QuestionItem),
-                .List-item:has(.QuestionItem) { display: none !important; }
-            `);
-        }
-        if (OPTIONS.hideTopicCard) {
-            rules.push(`
-                .SearchResult-Card:has([class*="TopicItem"]),
-                .SearchResult-Card:has(a[href*="/topic/"]) { display: none !important; }
-            `);
-        }
         if (OPTIONS.hideWriteArea) {
             rules.push(`
                 .Topstory-mainColumn .WriteArea { display: none !important; }
             `);
         }
+
         rules.push(`:root { --zhihu-clean-width: ${width}px; }`);
         if (OPTIONS.centerContent) {
             rules.push(`
-                .css-t9zu9r { justify-content: center !important; width: 100% !important; max-width: none !important; }
-                .css-t9zu9r > .css-12c3wuv {
+                .css-t9zu9r {
+                    display: flex !important;
+                    justify-content: center !important;
+                    align-items: flex-start !important;
+                    width: 100% !important;
+                    max-width: none !important;
+                    flex: 1 1 auto !important;
+                    margin-left: 0 !important;
+                    margin-right: 0 !important;
+                    padding-left: 0 !important;
+                    padding-right: 0 !important;
+                }
+                .css-t9zu9r > .css-12c3wuv,
+                .App-main.css-12c3wuv {
                     width: var(--zhihu-clean-width) !important;
                     min-width: 0 !important;
                     max-width: var(--zhihu-clean-width) !important;
@@ -599,75 +725,79 @@
                     margin-left: auto !important;
                     margin-right: auto !important;
                 }
-                .Topstory-container { max-width: var(--zhihu-clean-width) !important; margin-left: auto !important; margin-right: auto !important; }
-                .Topstory-container:has(.Topstory-feed) > .Topstory-mainColumn {
+                .App-main:not(.css-12c3wuv) {
                     width: 100% !important;
-                    max-width: none !important;
-                    flex: 1 1 auto !important;
-                    margin-left: auto !important;
-                    margin-right: auto !important;
-                }
-                .Topstory-container:has(.Topstory-recommend) { width: var(--zhihu-clean-width) !important; max-width: var(--zhihu-clean-width) !important; }
-                .Topstory-container:has(.Topstory-recommend) > .Topstory-mainColumn {
-                    width: 100% !important;
-                    max-width: none !important;
-                    flex: 1 1 auto !important;
-                }
-                .Topstory-container:has(.Topstory-recommend) .WriteArea,
-                .Topstory-container:has(.Topstory-recommend) .Topstory-mainColumnCard,
-                .Topstory-container:has(.Topstory-recommend) .Topstory-content,
-                .Topstory-container:has(.Topstory-recommend) .ListShortcut,
-                .Topstory-container:has(.Topstory-recommend) .Topstory-recommend,
-                .Topstory-container:has(.Topstory-recommend) .Card.TopstoryItem,
-                .Topstory-container:has(.Topstory-recommend) .Feed,
-                .Topstory-container:has(.Topstory-recommend) .ContentItem {
-                    width: 100% !important;
-                    max-width: none !important;
-                }
-                .Topstory-container > .Topstory-mainColumn {
-                    flex: 1 1 auto !important;
-                    margin-left: auto !important;
-                    margin-right: auto !important;
-                }
-                .Topstory-container > .css-1o4togs:not(:has(.Topstory-feed)) {
-                    flex: 0 0 320px !important;
-                }
-                .SearchMain, .TopstoryMain, .Topstory-container,
-                .App-main, .App-main > div, .Search-container, .Question-main {
-                    max-width: var(--zhihu-clean-width) !important;
-                    margin-left: auto !important;
-                    margin-right: auto !important;
-                }
-                .App-main.css-12c3wuv {
-                    max-width: var(--zhihu-clean-width) !important;
-                    margin-left: auto !important;
-                    margin-right: auto !important;
-                }
-                .Search-container.css-1m0n09c {
-                    display: flex !important;
-                    justify-content: center !important;
-                    align-items: flex-start !important;
-                }
-                .Search-container > .css-o5zz3x {
+                    max-width: 100% !important;
+                    margin-left: 0 !important;
+                    margin-right: 0 !important;
                     padding-left: 0 !important;
                     padding-right: 0 !important;
                 }
+                .App-main > div,
+                .QuestionPage,
+                .QuestionPage > div,
+                .Topstory,
+                .Topstory-container,
+                .TopstoryMain,
+                .Search-container,
                 .Search-container > .css-o5zz3x,
                 .App-main > div > .css-o5zz3x {
                     width: 100% !important;
                     max-width: 100% !important;
+                    margin-left: 0 !important;
+                    margin-right: 0 !important;
+                }
+                .Search-container > .css-o5zz3x,
+                .App-main > div > .css-o5zz3x {
+                    padding-left: 0 !important;
+                    padding-right: 0 !important;
                     flex: 1 1 100% !important;
                 }
-                .SearchMain,
-                .css-o5zz3x .SearchMain,
-                .css-o5zz3x .SearchSections,
-                .css-o5zz3x .SearchCorrection {
+                .SearchMain, .SearchSections, .SearchCorrection, .css-o5zz3x {
                     --container-main-column-width: 100% !important;
                     width: 100% !important;
                     max-width: 100% !important;
                 }
-                .SearchTabs-inner,
-                .PageHeader { width: var(--zhihu-clean-width) !important; max-width: var(--zhihu-clean-width) !important; margin-left: auto !important; margin-right: auto !important; left: 0 !important; right: 0 !important; }
+                .SearchResult-Card { max-width: 100% !important; }
+                .Topstory-container { display: flex !important; justify-content: center !important; }
+                .Topstory-mainColumn {
+                    padding-left: 0 !important;
+                    padding-right: 0 !important;
+                    width: 100% !important;
+                    max-width: none !important;
+                    flex: 1 1 auto !important;
+                    margin-left: 0 !important;
+                    margin-right: 0 !important;
+                }
+                .Topstory-mainColumn .WriteArea,
+                .Topstory-mainColumn .Topstory-mainColumnCard,
+                .Topstory-mainColumn .Topstory-content,
+                .Topstory-mainColumn .Topstory-recommend,
+                .Topstory-mainColumn .ListShortcut,
+                .Topstory-mainColumn .Card.TopstoryItem,
+                .Topstory-mainColumn .Feed {
+                    width: 100% !important;
+                    max-width: 100% !important;
+                }
+                div:has(> .Question-mainColumn) {
+                    padding-left: 0 !important;
+                    padding-right: 0 !important;
+                    margin-left: 0 !important;
+                    margin-right: 0 !important;
+                    width: 100% !important;
+                    max-width: 100% !important;
+                    flex: 1 1 auto !important;
+                }
+                .Question-mainColumn {
+                    width: 100% !important;
+                    max-width: 100% !important;
+                    flex: 1 1 auto !important;
+                    margin-left: 0 !important;
+                    margin-right: 0 !important;
+                    padding-left: 0 !important;
+                    padding-right: 0 !important;
+                }
+                .Topstory-container > .css-1o4togs { flex: 0 0 320px !important; }
             `);
         }
 
@@ -677,124 +807,116 @@
             lastRules = nextRules;
         }
 
-        const markedLoop = (selector, attr, shouldHide, predicate) => {
-            for (const el of document.querySelectorAll(selector)) {
-                if (el.hasAttribute(attr) && (!shouldHide || (predicate && !predicate(el)))) {
-                    el.removeAttribute(attr);
-                    el.style.removeProperty('display');
-                }
-            }
-            if (!shouldHide) return;
-            for (const el of document.querySelectorAll(selector)) {
-                if (!el.hasAttribute(attr) && (!predicate || predicate(el))) {
-                    el.setAttribute(attr, '1');
-                    el.style.setProperty('display', 'none', 'important');
-                }
-            }
-        };
+        markedLoop(CARD_SELECTOR, 'data-zcv-ad', OPTIONS.hideAd, isAdCard);
+        markedLoop(CARD_SELECTOR, 'data-zcv-related', OPTIONS.hideRelatedSearch, function (card) {
+            return card.classList.contains('RelevantQuery') || !!card.querySelector('.RelevantQuery');
+        });
+        markedLoop(CARD_SELECTOR, 'data-zcv-user-card', OPTIONS.hideUserCard, isUserCard);
+        markedLoop(CARD_SELECTOR, 'data-zcv-salt-card', OPTIONS.hideSaltCard, function (card) {
+            return hasSaltContent(card) || /盐选专栏/.test(card.textContent || '');
+        });
+        markedLoop(CARD_SELECTOR, 'data-zcv-article-card', OPTIONS.hideArticleCard, function (card) {
+            return !!(card.querySelector('.ArticleItem') || card.querySelector('a[href*="zhuanlan.zhihu.com/p/"]'));
+        });
+        markedLoop(CARD_SELECTOR, 'data-zcv-vp-card', OPTIONS.hideVideoPinCard, isVideoPinCard);
+        markedLoop(CARD_SELECTOR, 'data-zcv-q-card', OPTIONS.hideQuestionCard, isQuestionCard);
+        markedLoop(CARD_SELECTOR, 'data-zcv-topic-card', OPTIONS.hideTopicCard, isTopicOrCircleCard);
 
         markedLoop('.css-9x92ah', 'data-zcv-zhida-card', OPTIONS.hideZhida, function (block) {
             return !!block.querySelector('[data-testid*="zhida"]');
         });
-        markedLoop('.SearchMain div', 'data-zcv-ai-summary', OPTIONS.hideZhida, function (el) {
-            if (el.children.length < 2 || el.closest('[data-zcv-ai-summary]')) return false;
-            const text = el.textContent || '';
-            if (text.length < 200 || !text.includes('以上内容由 AI 生成')) return false;
-            const rect = el.getBoundingClientRect();
-            return rect.height > 0 && rect.height < 60 && el.scrollHeight > 300;
+
+        markedLoop('aside, [role="complementary"]', 'data-zcv-aside', OPTIONS.hideLeftNav || OPTIONS.hideRightTrending, function (el) {
+            const text = (el.textContent || '').slice(0, 500);
+            const leftHit = OPTIONS.hideLeftNav && /首页[\s\S]*专栏[\s\S]*圈子[\s\S]*直答/.test(text) &&
+                !!el.querySelector('a[href*="zhuanlan"], a[href*="/hot"], a[href*="zhida"]');
+            const rightHit = OPTIONS.hideRightTrending && /大家都在搜/.test(text);
+            return leftHit || rightHit;
         });
 
-        markedLoop('.SearchResult-Card', 'data-zcv-user-card', OPTIONS.hideUserCard, function (card) {
-            const inner = card.querySelector('.ContentItem');
-            return !!inner && !inner.classList.contains('AnswerItem') && !inner.classList.contains('ArticleItem');
+        markedLoop('li', 'data-zcv-zhida-li', OPTIONS.hideZhida, function (li) {
+            const directA = li.querySelector(':scope > a[href="https://zhida.zhihu.com/"], :scope > a[href="https://zhida.zhihu.com"]');
+            if (!directA || directA.classList.contains('RichContent-EntityWord')) return false;
+            return (li.textContent || '').trim().replace(/\s+/g, '').length <= 6;
         });
-        markedLoop('.SearchResult-Card', 'data-zcv-salt-card', OPTIONS.hideSaltCard, function (card) {
-            return !card.querySelector('.KfeCollection-PcCollegeCard-wrapper') && /盐选专栏/.test(card.textContent || '');
-        });
-        markedLoop('div, section, footer', 'data-zcv-footer', OPTIONS.hideFooter, function (el) {
-            const r = el.getBoundingClientRect();
-            const text = el.textContent || '';
-            return r.height > 0 && r.height < 220 && text.includes('京ICP') && text.length < 300 &&
-                !el.querySelector('.Card, .SearchResult-Card, .TopstoryItem');
+        markedLoop('a[href="https://zhida.zhihu.com/"]:not(.RichContent-EntityWord), a[href="https://zhida.zhihu.com"]:not(.RichContent-EntityWord)', 'data-zcv-zhida-a', OPTIONS.hideZhida, function (a) {
+            if (a.closest('li[data-zcv-zhida-li]')) return false;
+            return (a.textContent || '').trim().length <= 8;
         });
 
-        if (OPTIONS.hideLeftNav || OPTIONS.hideRightTrending) {
-            for (const el of document.querySelectorAll('aside, [role="complementary"]')) {
-                if (el.id === TOGGLE_ID || el.id === PANEL_ID || el.closest('#' + PANEL_ID)) continue;
-                const text = (el.textContent || '').slice(0, 500);
-                const leftHit = OPTIONS.hideLeftNav && /首页[\s\S]*专栏[\s\S]*圈子[\s\S]*直答/.test(text);
-                const rightHit = OPTIONS.hideRightTrending && /大家都在搜/.test(text);
-                if (leftHit || rightHit) {
-                    if (!el.dataset.zcvAside) {
-                        el.dataset.zcvAside = '1';
-                        el.style.setProperty('display', 'none', 'important');
+        syncPageHeader(width);
+
+        if (location.href !== lastHrefForAutoExpand) {
+            lastHrefForAutoExpand = location.href;
+            suppressAutoExpand = false;
+        }
+        if (OPTIONS.autoExpandExcerpt && !suppressAutoExpand) {
+            if (!isProgrammaticAction) {
+                isProgrammaticAction = true;
+                try {
+                    const buttons = document.querySelectorAll('.RichContent.is-collapsed button.ContentItem-more');
+                    let expanded = 0;
+                    for (const btn of buttons) {
+                        if (expanded >= 20) break;
+                        if (btn.dataset.zcvExpanded) continue;
+                        btn.dataset.zcvExpanded = '1';
+                        try { btn.click(); } catch (e) {}
+                        expanded++;
                     }
-                } else if (el.dataset.zcvAside) {
-                    delete el.dataset.zcvAside;
-                    el.style.removeProperty('display');
+                } finally {
+                    isProgrammaticAction = false;
                 }
             }
-        } else {
-            for (const el of document.querySelectorAll('[data-zcv-aside]')) {
-                delete el.dataset.zcvAside;
-                el.style.removeProperty('display');
-            }
         }
-
-        if (OPTIONS.autoExpandExcerpt) {
-            const buttons = document.querySelectorAll('.RichContent.is-collapsed button.ContentItem-more');
-            let expanded = 0;
-            for (const btn of buttons) {
-                if (expanded >= 20) break;
-                if (btn.dataset.zcvExpanded) continue;
-                btn.dataset.zcvExpanded = '1';
-                try { btn.click(); } catch (e) {}
-                expanded++;
-            }
-        }
-        lastAutoExpand = OPTIONS.autoExpandExcerpt;
     }
 
     function isBlankSide(event) {
-        if (!OPTIONS.blankCollapse) return false;
+        if (!OPTIONS.blankCollapse || isProgrammaticAction) return false;
+        if (event.clientX === 0 && event.clientY === 0) return false;
+        if (!Number.isFinite(event.clientX)) return false;
+        const target = event.target;
+        if (!(target instanceof Element)) return false;
+        if (target.closest('#' + PANEL_ID + ', #' + TOGGLE_ID)) return false;
+        if (target.closest('button, a, input, textarea, select, label, [role="button"]')) return false;
         const width = window.innerWidth;
         if (width <= 900) return false;
-        const margin = Math.max((width - (OPTIONS.contentWidth || 1000)) / 2, 50);
-        return event.clientX < margin || event.clientX > (width - margin) ||
-            event.target === document.body || event.target === document.documentElement;
+        const margin = Math.max((width - (OPTIONS.contentWidth || 1000)) / 2, 40);
+        return event.clientX >= 0 && (event.clientX < margin || event.clientX > (width - margin));
     }
 
-    function collapseVisibleAnswer(force) {
+    function cleanBtnText(el) {
+        return (el.textContent || '').replace(/[\u200b\u200c\u200d\ufeff]/g, '').trim();
+    }
+
+    function collapseVisibleAnswer() {
+        if (isProgrammaticAction) return 0;
+        isProgrammaticAction = true;
         let clicked = 0;
-        for (const el of document.querySelectorAll('button, [role="button"], a, [data-zop-retract-question]')) {
-            if (!(el instanceof HTMLElement)) continue;
-            if (el.id === TOGGLE_ID || el.closest('#' + PANEL_ID)) continue;
-            const text = (el.textContent || '').trim();
-            const aria = (el.getAttribute('aria-label') || '') + ' ' + (el.getAttribute('title') || '');
-            if (!force && (text.includes('展开') || aria.includes('展开'))) continue;
-            const isCollapse = el.hasAttribute('data-zop-retract-question') ||
-                text === '收起回答' || text === '收起' || text.includes('收起评论') ||
-                aria.includes('收起') ||
-                el.classList.contains('ContentItem-rightButton') ||
-                el.classList.contains('css-mwt3lq');
-            if (isCollapse) {
-                const rect = el.getBoundingClientRect();
-                if (rect.top >= -200 && rect.top <= window.innerHeight + 200) {
-                    el.click();
-                    clicked++;
-                }
+        try {
+            const candidates = new Set();
+            for (const el of document.querySelectorAll('button[data-zop-retract-question], button.ContentItem-rightButton, button.css-mwt3lq, button, [role="button"]')) {
+                candidates.add(el);
             }
+            for (const el of candidates) {
+                if (!isRendered(el)) continue;
+                const rect = el.getBoundingClientRect();
+                const text = cleanBtnText(el);
+                const aria = el.getAttribute('aria-label') || '';
+                const isCollapse = text === '收起' || text === '收起回答' || /收起$/.test(text) && text.length <= 6 ||
+                    aria === '收起' || aria === '收起回答';
+                if (!isCollapse || /展开/.test(text)) continue;
+                el.click();
+                clicked++;
+            }
+        } finally {
+            isProgrammaticAction = false;
         }
         return clicked;
     }
 
     document.addEventListener('click', function (event) {
-        if (isBlankSide(event)) {
-            collapseVisibleAnswer(true);
-            setTimeout(() => collapseVisibleAnswer(true), 120);
-            setTimeout(() => collapseVisibleAnswer(true), 400);
-        }
-    }, true);
+        if (isBlankSide(event)) collapseVisibleAnswer();
+    }, false);
 
     apply(true);
     ensurePanel();
