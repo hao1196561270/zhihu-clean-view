@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         知乎净界 / Zhihu Clean View
 // @name:zh-CN   知乎净界
-// @version      2.5.0
-// @description  隐藏知乎两侧栏/热榜/看山/知乎直达，拓宽主内容并支持点击空白收起回答
+// @version      2.6.0
+// @description  隐藏知乎两侧栏/热榜/看山/知乎直答，拓宽主内容并支持点击空白收起回答
 // @match        *://www.zhihu.com/*
 // @run-at       document-end
 // ==/UserScript==
@@ -43,7 +43,7 @@
         ['hideLeftNav', '隐藏左侧导航'],
         ['hideRightTrending', '隐藏右侧热搜'],
         ['hideKanshan', '隐藏看山/悬浮按钮'],
-        ['hideZhida', '隐藏知乎直达'],
+        ['hideZhida', '去除知乎直答'],
         ['hideCreator', '隐藏创作中心入口'],
         ['hideHotTab', '去除热榜'],
         ['centerContent', '主内容居中'],
@@ -159,7 +159,21 @@
         syncPanel();
     }
 
+    function redirectZhidaSearch() {
+        if (!OPTIONS.hideZhida) return false;
+        try {
+            const url = new URL(location.href);
+            if (url.pathname === '/search' && url.searchParams.get('type') === 'zhida') {
+                url.searchParams.set('type', 'content');
+                location.replace(url.href);
+                return true;
+            }
+        } catch (e) {}
+        return false;
+    }
+
     function apply(force) {
+        if (redirectZhidaSearch()) return;
         let style = document.getElementById(STYLE_ID);
         if (!style) {
             style = document.createElement('style');
@@ -209,8 +223,16 @@
         }
         if (OPTIONS.hideZhida) {
             rules.push(`
+                .css-114cdez,
+                .css-9x92ah:has([data-testid*="zhida"]),
+                a[href*="zhida.zhihu.com"],
+                a[href*="type=zhida"],
+                li.Tabs-item:has(a[href*="type=zhida"]),
+                [data-testid="Button:ignore_entrance_btn"],
                 [data-testid*="zhida"],
+                [data-tooltip*="知乎直答"],
                 [data-tooltip*="知乎直达"],
+                [aria-label*="知乎直答"],
                 [aria-label*="知乎直达"],
                 [class*="ZhidaEntry"],
                 [class*="zhida-entry"],
@@ -311,6 +333,37 @@
         if (force || nextRules !== lastRules) {
             style.textContent = nextRules;
             lastRules = nextRules;
+        }
+
+        for (const el of document.querySelectorAll('[data-zhihu-hide-zhida]')) {
+            if (!OPTIONS.hideZhida) {
+                delete el.dataset.zhihuHideZhida;
+                el.style.removeProperty('display');
+            }
+        }
+        for (const block of document.querySelectorAll('[data-zhihu-hide-zhida-card]')) {
+            if (!OPTIONS.hideZhida) {
+                delete block.dataset.zhihuHideZhidaCard;
+                block.style.removeProperty('display');
+            }
+        }
+        if (OPTIONS.hideZhida) {
+            for (const block of document.querySelectorAll('.css-9x92ah')) {
+                if (block.querySelector('[data-testid*="zhida"]')) {
+                    block.dataset.zhihuHideZhidaCard = '1';
+                    block.style.setProperty('display', 'none', 'important');
+                }
+            }
+        for (const el of document.querySelectorAll('#SearchMain div')) {
+                if (el.dataset.zhihuHideZhida || el.children.length < 2) continue;
+                const text = el.textContent || '';
+                if (text.length < 200 || !text.includes('以上内容由 AI 生成')) continue;
+                const rect = el.getBoundingClientRect();
+                if (rect.height > 0 && rect.height < 60 && el.scrollHeight > 300) {
+                    el.dataset.zhihuHideZhida = '1';
+                    el.style.setProperty('display', 'none', 'important');
+                }
+            }
         }
 
         if (OPTIONS.hideLeftNav || OPTIONS.hideRightTrending) {
