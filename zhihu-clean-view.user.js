@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         知乎净界 / Zhihu Clean View
 // @name:zh-CN   知乎净界
-// @version      2.8.0
+// @version      1.0
 // @description  知乎界面净化：全功能独立开关面板，隐藏两侧栏/直答/广告/卡片/看山/热榜，可调主内容宽度并支持点击空白收起回答
 // @match        *://www.zhihu.com/*
 // @run-at       document-end
