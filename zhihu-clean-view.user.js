@@ -1,6 +1,6 @@
 // ==UserScript==
 // @name         知乎净界 / Zhihu Clean View
-// @namespace    https://github.com/hao1196561270/zhihu-clean-view
+// @name:zh-CN   知乎净界
 // @version      2.4.0
 // @description  隐藏知乎两侧栏/热榜/看山/知乎直达，拓宽主内容并支持点击空白收起回答
 // @match        *://www.zhihu.com/*
