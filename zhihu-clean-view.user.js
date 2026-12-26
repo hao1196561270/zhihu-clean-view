@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         知乎净界 / Zhihu Clean View
 // @name:zh-CN   知乎净界
-// @version      2.4.0
+// @version      2.5.0
 // @description  隐藏知乎两侧栏/热榜/看山/知乎直达，拓宽主内容并支持点击空白收起回答
 // @match        *://www.zhihu.com/*
 // @run-at       document-end
@@ -234,7 +234,7 @@
         }
         if (OPTIONS.centerContent) {
             rules.push(`
-                :root { --zhihu-clean-width: 1260px; }
+                :root { --zhihu-clean-width: 1000px; }
                 .css-t9zu9r { justify-content: center !important; width: 100% !important; max-width: none !important; }
                 .css-t9zu9r > .css-12c3wuv {
                     width: var(--zhihu-clean-width) !important;
@@ -335,7 +335,7 @@
         if (!OPTIONS.blankCollapse) return false;
         const width = window.innerWidth;
         if (width <= 1100) return false;
-        const margin = Math.max((width - 1260) / 2, 50);
+        const margin = Math.max((width - 1000) / 2, 50);
         return event.clientX < margin || event.clientX > (width - margin) ||
             event.target === document.body || event.target === document.documentElement;
     }
