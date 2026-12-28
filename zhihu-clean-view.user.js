@@ -1,11 +1,11 @@
 // ==UserScript==
 // @name         知乎净界 / Zhihu Clean View
 // @name:zh-CN   知乎净界
-// @version      1.0
+// @version      1.1.0
 // @namespace    https://github.com/hao1196561270/zhihu-clean-view
 // @license      MITNC-1.0
 // @homepageURL  https://github.com/hao1196561270/zhihu-clean-view
-// @description  知乎界面净化：26个独立开关隐藏侧栏/直答/广告/卡片/看山/热榜，可调主内容宽度并支持点击空白收起回答
+// @description  知乎界面净化与排版美化：28个独立开关、分组搜索面板与预设、卡片圆角与顶栏美化、宽度调节、空白收起评论/回答与自动展开
 // @match        *://www.zhihu.com/*
 // @run-at       document-end
 // ==/UserScript==
@@ -15,6 +15,7 @@
 
     const STYLE_ID = 'zhihu-hide-sides-style';
     const STORAGE_KEY = 'zhihu-hide-sides-options-v1';
+    const UI_STORAGE_KEY = 'zhihu-hide-sides-options-v1.ui';
     const VALID_WIDTHS = [700, 860, 1000, 1140, 1260];
 
     const DEFAULTS = {
@@ -42,8 +43,10 @@
         hideSearchWriteArea: true,
         centerContent: true,
         contentWidth: 1000,
+        polishCards: true,
         fixExcerptOverlap: true,
         blankCollapse: true,
+        clickCollapseComment: true,
         autoExpandExcerpt: false,
         panelOpen: false
     };
@@ -58,10 +61,36 @@
     if (typeof OPTIONS.contentWidth !== 'number' || !VALID_WIDTHS.includes(OPTIONS.contentWidth)) {
         OPTIONS.contentWidth = DEFAULTS.contentWidth;
     }
+    OPTIONS.panelOpen = false;
+    if (OPTIONS.blankCollapse && OPTIONS.autoExpandExcerpt) {
+        OPTIONS.autoExpandExcerpt = false;
+    }
 
     function saveOptions() {
         try {
-            localStorage.setItem(STORAGE_KEY, JSON.stringify(OPTIONS));
+            const snapshot = Object.assign({}, OPTIONS, { panelOpen: false });
+            localStorage.setItem(STORAGE_KEY, JSON.stringify(snapshot));
+        } catch (error) {}
+    }
+
+    let groupOpen = loadGroupOpen();
+
+    function loadGroupOpen() {
+        const fallback = [true, false, false, false, false];
+        try {
+            const saved = JSON.parse(localStorage.getItem(UI_STORAGE_KEY) || 'null');
+            if (saved && Array.isArray(saved.groups)) {
+                return fallback.map(function (_, i) {
+                    return typeof saved.groups[i] === 'boolean' ? saved.groups[i] : fallback[i];
+                });
+            }
+        } catch (error) {}
+        return fallback;
+    }
+
+    function saveGroupOpen() {
+        try {
+            localStorage.setItem(UI_STORAGE_KEY, JSON.stringify({ groups: groupOpen.slice(0, 5) }));
         } catch (error) {}
     }
 
@@ -98,8 +127,10 @@
         ]],
         ['排版与交互功能', [
             ['centerContent', '主内容居中/自适应拉宽'],
+            ['polishCards', '卡片与顶栏美化'],
             ['fixExcerptOverlap', '修复摘要与「阅读全文」重叠'],
             ['blankCollapse', '点击两侧空白收起回答'],
+            ['clickCollapseComment', '点击收起评论'],
             ['autoExpandExcerpt', '自动展开全部「阅读全文」']
         ]]
     ];
@@ -108,272 +139,1013 @@
     const TOGGLE_ID = 'zhihu-hide-sides-toggle';
     const PANEL_ID = 'zhihu-hide-sides-panel';
 
+    const FEATURE_KEYWORDS = {
+        hideLeftNav: '左侧 侧栏 导航 sidebar',
+        hideRightTrending: '右侧 热搜 大家都在搜',
+        hideQuestionSide: '问题页 右侧栏',
+        hideFooter: '备案 页脚 footer',
+        hideHotTab: '热榜 hot',
+        hideFollowTab: '关注 follow',
+        hideCreator: '创作中心 creator',
+        hideAskButton: '提问 发布',
+        hideKanshan: 'kanshan 悬浮 回到顶部 corner',
+        hideZhida: '直答 ai 搜索 zhida',
+        hideSearchTopTabs: '标签 综合 用户 搜索栏 tabs',
+        hideSearchFilter: '筛选 filter',
+        hideSearchWriteArea: '搜索 写回答 输入框',
+        hideAd: '广告 推广 ad',
+        hideRelatedSearch: '相关搜索 相关推荐',
+        hideUserCard: '用户 卡片 people',
+        hideArticleCard: '专栏 文章 article',
+        hideSaltCard: '盐选 盐言 付费',
+        hideVideoPinCard: '视频 想法 动态 video pin',
+        hideQuestionCard: '问题 卡片 question',
+        hideTopicCard: '话题 圈子 topic ring',
+        hideWriteArea: '想法 输入框 发布器 writearea',
+        centerContent: '居中 宽度 自适应 width',
+        polishCards: '圆角 美化 毛玻璃 卡片 顶栏 polish',
+        fixExcerptOverlap: '重叠 阅读全文 摘要 修复',
+        blankCollapse: '空白 收起 折叠 点击 collapse',
+        clickCollapseComment: '评论 收起 点击 折叠 comment 关闭',
+        autoExpandExcerpt: '展开 阅读全文 自动 expand'
+    };
+
+    const HIDE_ONLY_KEYS = [
+        'hideLeftNav', 'hideRightTrending', 'hideQuestionSide', 'hideFooter',
+        'hideHotTab', 'hideFollowTab', 'hideCreator', 'hideAskButton', 'hideKanshan',
+        'hideZhida', 'hideSearchTopTabs', 'hideSearchFilter', 'hideSearchWriteArea',
+        'hideAd', 'hideRelatedSearch', 'hideUserCard', 'hideArticleCard',
+        'hideSaltCard', 'hideVideoPinCard', 'hideQuestionCard', 'hideTopicCard',
+        'hideWriteArea'
+    ];
+    const INTERACTION_OFF_KEYS = ['blankCollapse', 'autoExpandExcerpt', 'clickCollapseComment'];
+    const ALL_SWITCH_KEYS = FEATURE_GROUPS.flatMap(function (g) { return g[1].map(function (it) { return it[0]; }); });
+    const PROTECTION_KEYS = ['centerContent', 'fixExcerptOverlap', 'polishCards'];
+
+    const ICON_SLIDERS = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/><circle cx="9" cy="6" r="2.2" fill="currentColor" stroke="none"/><circle cx="15" cy="12" r="2.2" fill="currentColor" stroke="none"/><circle cx="8" cy="18" r="2.2" fill="currentColor" stroke="none"/></svg>';
+    const ICON_CLOSE = '<svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg>';
+    const ICON_SEARCH = '<svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><circle cx="7" cy="7" r="4.6"/><path d="M10.5 10.5L14 14"/></svg>';
+    const ICON_CHEVRON = '<svg viewBox="0 0 12 12" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.2 2.8L7.4 6l-3.2 3.2"/></svg>';
+
     let lastRules = '';
+    let scrollHeaderTick = false;
     let lastAutoExpand = false;
     let observer = null;
 
     function ensurePanelStyle() {
-        if (document.getElementById(PANEL_STYLE_ID)) return;
-        const style = document.createElement('style');
-        style.id = PANEL_STYLE_ID;
+        let style = document.getElementById(PANEL_STYLE_ID);
+        if (!style) {
+            style = document.createElement('style');
+            style.id = PANEL_STYLE_ID;
+            (document.head || document.documentElement).appendChild(style);
+        }
+        if (style.dataset.zcvVer === '1.1.0') return;
+        style.dataset.zcvVer = '1.1.0';
         style.textContent = `
             #${TOGGLE_ID} {
                 position: fixed !important;
-                left: 12px !important;
-                bottom: 12px !important;
+                left: 16px !important;
+                bottom: 16px !important;
                 z-index: 2147483646 !important;
-                width: 34px !important;
-                height: 34px !important;
-                border-radius: 50% !important;
-                border: 1px solid rgba(255,255,255,0.25) !important;
-                background: rgba(30,30,30,0.88) !important;
-                color: #fff !important;
-                font-size: 17px !important;
-                line-height: 32px !important;
-                text-align: center !important;
+                width: 36px !important;
+                height: 36px !important;
+                padding: 0 !important;
+                margin: 0 !important;
+                display: inline-flex !important;
+                align-items: center !important;
+                justify-content: center !important;
+                border-radius: 10px !important;
+                border: 1px solid var(--GBK09A, #e5e6eb) !important;
+                background-color: var(--GBK99A, #ffffff) !important;
+                color: var(--GBK04A, #535861) !important;
+                box-shadow: 0 2px 8px rgba(0, 0, 0, 0.08), 0 1px 2px rgba(0, 0, 0, 0.04) !important;
                 cursor: pointer !important;
-                box-shadow: 0 2px 10px rgba(0,0,0,0.35) !important;
                 user-select: none !important;
+                box-sizing: border-box !important;
+                transition: background-color .16s ease, color .16s ease, border-color .16s ease, box-shadow .16s ease, transform .16s ease !important;
             }
+            html[data-theme="dark"] #${TOGGLE_ID} {
+                box-shadow: 0 4px 14px rgba(0, 0, 0, 0.45) !important;
+            }
+            #${TOGGLE_ID}:hover {
+                color: var(--MapInfo, #1772f6) !important;
+                border-color: var(--MapInfo, #1772f6) !important;
+                transform: translateY(-1px) !important;
+                box-shadow: 0 6px 18px rgba(0, 0, 0, 0.12) !important;
+            }
+            #${TOGGLE_ID}.zcv-active {
+                background-color: color-mix(in srgb, var(--MapInfo, #1772f6) 12%, var(--GBK99A, #ffffff)) !important;
+                border-color: color-mix(in srgb, var(--MapInfo, #1772f6) 45%, transparent) !important;
+                color: var(--MapInfo, #1772f6) !important;
+            }
+            #${TOGGLE_ID}:focus-visible {
+                outline: none !important;
+                box-shadow: 0 0 0 3px color-mix(in srgb, var(--MapInfo, #1772f6) 25%, transparent) !important;
+            }
+            #${TOGGLE_ID} svg { display: block !important; }
+
             #${PANEL_ID} {
                 position: fixed !important;
-                left: 12px !important;
-                bottom: 54px !important;
+                left: 16px !important;
+                bottom: 62px !important;
                 z-index: 2147483646 !important;
-                width: 268px !important;
-                max-height: 78vh !important;
+                width: 324px !important;
+                max-width: calc(100vw - 32px) !important;
+                max-height: min(76vh, 680px) !important;
+                max-height: calc(100vh - 84px) !important;
                 display: none;
                 flex-direction: column !important;
-                border-radius: 8px !important;
-                border: 1px solid rgba(255,255,255,0.2) !important;
-                background: rgba(30,30,30,0.95) !important;
-                color: #eee !important;
-                font-size: 12px !important;
-                box-shadow: 0 4px 16px rgba(0,0,0,0.45) !important;
+                border-radius: 12px !important;
+                border: 1px solid var(--GBK09A, #e5e6eb) !important;
+                background-color: var(--GBK99A, #ffffff) !important;
+                color: var(--GBK02A, #191b1f) !important;
+                font-family: var(--zFontSansSerif, -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif) !important;
+                font-size: 13px !important;
+                line-height: 1.4 !important;
+                box-shadow: 0 12px 32px rgba(0, 0, 0, 0.12), 0 2px 8px rgba(0, 0, 0, 0.06) !important;
                 overflow: hidden !important;
                 box-sizing: border-box !important;
             }
+            html[data-theme="dark"] #${PANEL_ID} {
+                box-shadow: 0 12px 32px rgba(0, 0, 0, 0.5), 0 0 0 1px rgba(255, 255, 255, 0.04) !important;
+            }
+            #${PANEL_ID} *, #${PANEL_ID} *::before, #${PANEL_ID} *::after { box-sizing: border-box !important; }
+
             #${PANEL_ID} .zcv-head {
                 display: flex !important;
                 align-items: center !important;
                 justify-content: space-between !important;
-                padding: 8px 10px !important;
-                border-bottom: 1px solid rgba(255,255,255,0.12) !important;
-                font-weight: 600 !important;
-                font-size: 13px !important;
-            }
-            #${PANEL_ID} .zcv-actions {
-                display: flex !important;
-                gap: 6px !important;
-                padding: 6px 10px !important;
-                border-bottom: 1px solid rgba(255,255,255,0.1) !important;
-            }
-            #${PANEL_ID} .zcv-actions button,
-            #${PANEL_ID} .zcv-close {
-                background: rgba(255,255,255,0.08) !important;
-                color: #eee !important;
-                border: 1px solid rgba(255,255,255,0.16) !important;
-                border-radius: 4px !important;
-                font-size: 11px !important;
-                padding: 2px 6px !important;
-                cursor: pointer !important;
-            }
-            #${PANEL_ID} .zcv-actions button:hover,
-            #${PANEL_ID} .zcv-close:hover {
-                background: rgba(255,255,255,0.18) !important;
-            }
-            #${PANEL_ID} .zcv-body {
-                overflow-y: auto !important;
-                padding: 4px 10px 8px !important;
-            }
-            #${PANEL_ID} .zcv-group {
-                margin: 8px 0 2px !important;
-                color: #8ab4f8 !important;
-                font-weight: 600 !important;
-                font-size: 11px !important;
-            }
-            #${PANEL_ID} label.zcv-row {
-                display: flex !important;
-                align-items: center !important;
-                gap: 7px !important;
-                padding: 3px 0 !important;
-                line-height: 1.35 !important;
-                cursor: pointer !important;
-                font-weight: 400 !important;
-            }
-            #${PANEL_ID} input[type="checkbox"] {
-                margin: 0 !important;
-                cursor: pointer !important;
+                padding: 12px 14px 10px !important;
                 flex: 0 0 auto !important;
             }
-            #${PANEL_ID} .zcv-width-row {
+            #${PANEL_ID} .zcv-brand {
                 display: flex !important;
                 align-items: center !important;
                 gap: 8px !important;
-                padding: 5px 10px !important;
-                border-top: 1px solid rgba(255,255,255,0.12) !important;
+                min-width: 0 !important;
             }
-            #${PANEL_ID} select {
-                flex: 1 !important;
-                background: #222 !important;
-                color: #eee !important;
-                border: 1px solid rgba(255,255,255,0.2) !important;
+            #${PANEL_ID} .zcv-brand-icon {
+                width: 26px !important;
+                height: 26px !important;
+                border-radius: 8px !important;
+                display: inline-flex !important;
+                align-items: center !important;
+                justify-content: center !important;
+                color: var(--MapInfo, #1772f6) !important;
+                background-color: color-mix(in srgb, var(--MapInfo, #1772f6) 12%, transparent) !important;
+                flex: 0 0 auto !important;
+            }
+            #${PANEL_ID} .zcv-brand-icon svg { width: 15px !important; height: 15px !important; }
+            #${PANEL_ID} .zcv-title {
+                font-size: 14px !important;
+                font-weight: 600 !important;
+                color: var(--GBK02A, #191b1f) !important;
+                letter-spacing: 0.01em !important;
+                line-height: 1.3 !important;
+            }
+            #${PANEL_ID} .zcv-ver {
+                font-size: 10px !important;
+                font-weight: 500 !important;
+                color: var(--GBK06A, #9196a1) !important;
+                background-color: color-mix(in srgb, var(--GBK02A, #191b1f) 6%, transparent) !important;
+                padding: 1px 5px !important;
                 border-radius: 4px !important;
-                padding: 2px 4px !important;
+                line-height: 1.4 !important;
+            }
+            #${PANEL_ID} .zcv-close {
+                width: 28px !important;
+                height: 28px !important;
+                padding: 0 !important;
+                margin: 0 -4px 0 0 !important;
+                display: inline-flex !important;
+                align-items: center !important;
+                justify-content: center !important;
+                border: none !important;
+                border-radius: 6px !important;
+                background: transparent !important;
+                color: var(--GBK06A, #9196a1) !important;
+                cursor: pointer !important;
+                transition: background-color .15s ease, color .15s ease !important;
+            }
+            #${PANEL_ID} .zcv-close:hover {
+                background-color: color-mix(in srgb, var(--GBK02A, #191b1f) 7%, transparent) !important;
+                color: var(--GBK02A, #191b1f) !important;
+            }
+
+            #${PANEL_ID} .zcv-top {
+                padding: 0 14px 10px !important;
+                border-bottom: 1px solid var(--GBK09A, #e5e6eb) !important;
+                flex: 0 0 auto !important;
+            }
+            #${PANEL_ID} .zcv-presets {
+                display: flex !important;
+                gap: 6px !important;
+                margin-bottom: 9px !important;
+            }
+            #${PANEL_ID} .zcv-preset {
+                flex: 1 1 0 !important;
+                height: 28px !important;
+                margin: 0 !important;
+                padding: 0 4px !important;
+                border-radius: 7px !important;
+                border: 1px solid var(--GBK09A, #e5e6eb) !important;
+                background-color: var(--GBK99A, #ffffff) !important;
+                color: var(--GBK04A, #535861) !important;
+                font-family: inherit !important;
+                font-size: 12px !important;
+                font-weight: 500 !important;
+                line-height: 1 !important;
+                cursor: pointer !important;
+                white-space: nowrap !important;
+                transition: background-color .15s ease, color .15s ease, border-color .15s ease !important;
+            }
+            #${PANEL_ID} .zcv-preset:hover {
+                background-color: color-mix(in srgb, var(--GBK02A, #191b1f) 4%, var(--GBK99A, #ffffff)) !important;
+                color: var(--GBK02A, #191b1f) !important;
+                border-color: var(--GBK06A, #9196a1) !important;
+            }
+            #${PANEL_ID} .zcv-preset.zcv-preset-minimal {
+                color: var(--MapInfo, #1772f6) !important;
+                background-color: color-mix(in srgb, var(--MapInfo, #1772f6) 9%, var(--GBK99A, #ffffff)) !important;
+                border-color: color-mix(in srgb, var(--MapInfo, #1772f6) 28%, transparent) !important;
+            }
+            #${PANEL_ID} .zcv-preset.zcv-preset-minimal:hover {
+                background-color: color-mix(in srgb, var(--MapInfo, #1772f6) 15%, var(--GBK99A, #ffffff)) !important;
+                border-color: color-mix(in srgb, var(--MapInfo, #1772f6) 48%, transparent) !important;
+            }
+            #${PANEL_ID} .zcv-preset:active { transform: translateY(0.5px) !important; }
+            #${PANEL_ID} button:focus-visible, #${PANEL_ID} select:focus-visible {
+                outline: none !important;
+                box-shadow: 0 0 0 2px color-mix(in srgb, var(--MapInfo, #1772f6) 28%, transparent) !important;
+            }
+
+            #${PANEL_ID} .zcv-search {
+                display: flex !important;
+                align-items: center !important;
+                gap: 7px !important;
+                height: 32px !important;
+                padding: 0 8px 0 10px !important;
+                border-radius: 8px !important;
+                border: 1px solid transparent !important;
+                background-color: color-mix(in srgb, var(--GBK02A, #191b1f) 5%, transparent) !important;
+                color: var(--GBK06A, #9196a1) !important;
+                transition: background-color .15s ease, border-color .15s ease !important;
+            }
+            html[data-theme="dark"] #${PANEL_ID} .zcv-search {
+                background-color: rgba(255, 255, 255, 0.06) !important;
+            }
+            #${PANEL_ID} .zcv-search:focus-within {
+                background-color: var(--GBK99A, #ffffff) !important;
+                border-color: var(--MapInfo, #1772f6) !important;
+                color: var(--MapInfo, #1772f6) !important;
+            }
+            #${PANEL_ID} .zcv-search svg { flex: 0 0 auto !important; display: block !important; }
+            #${PANEL_ID} .zcv-search input {
+                flex: 1 1 auto !important;
+                min-width: 0 !important;
+                height: 100% !important;
+                padding: 0 !important;
+                margin: 0 !important;
+                border: none !important;
+                outline: none !important;
+                background: transparent !important;
+                box-shadow: none !important;
+                color: var(--GBK02A, #191b1f) !important;
+                font-family: inherit !important;
+                font-size: 12px !important;
+                line-height: 1 !important;
+            }
+            #${PANEL_ID} .zcv-search input::placeholder { color: var(--GBK06A, #9196a1) !important; }
+            #${PANEL_ID} .zcv-search-clear {
+                display: none !important;
+                width: 18px !important;
+                height: 18px !important;
+                padding: 0 !important;
+                margin: 0 !important;
+                border: none !important;
+                border-radius: 50% !important;
+                background-color: color-mix(in srgb, var(--GBK02A, #191b1f) 12%, transparent) !important;
+                color: var(--GBK04A, #535861) !important;
+                font-size: 12px !important;
+                line-height: 18px !important;
+                text-align: center !important;
+                cursor: pointer !important;
+            }
+            #${PANEL_ID} .zcv-search-clear:hover {
+                background-color: color-mix(in srgb, var(--GBK02A, #191b1f) 20%, transparent) !important;
+            }
+            #${PANEL_ID} .zcv-search.zcv-has-query .zcv-search-clear { display: inline-flex !important; align-items: center !important; justify-content: center !important; }
+
+            #${PANEL_ID} .zcv-filter-bar {
+                display: none !important;
+                align-items: center !important;
+                justify-content: space-between !important;
+                padding: 7px 16px 0 !important;
+                font-size: 11px !important;
+                color: var(--GBK06A, #9196a1) !important;
+                flex: 0 0 auto !important;
+            }
+            #${PANEL_ID} .zcv-filter-bar.zcv-visible { display: flex !important; }
+            #${PANEL_ID} .zcv-filter-reset {
+                padding: 0 !important;
+                border: none !important;
+                background: transparent !important;
+                color: var(--MapInfo, #1772f6) !important;
+                font-size: 11px !important;
+                cursor: pointer !important;
+            }
+
+            #${PANEL_ID} .zcv-body {
+                overflow-y: auto !important;
+                overscroll-behavior: contain !important;
+                padding: 8px 10px 10px !important;
+                flex: 1 1 auto !important;
+                scrollbar-width: thin !important;
+                scrollbar-color: rgba(140, 140, 150, 0.35) transparent !important;
+            }
+            #${PANEL_ID} .zcv-body::-webkit-scrollbar { width: 6px !important; }
+            #${PANEL_ID} .zcv-body::-webkit-scrollbar-thumb {
+                background: rgba(140, 140, 150, 0.32) !important;
+                border-radius: 3px !important;
+            }
+            #${PANEL_ID} .zcv-body::-webkit-scrollbar-track { background: transparent !important; }
+
+            #${PANEL_ID} .zcv-group { margin: 0 0 3px !important; }
+            #${PANEL_ID} .zcv-group-btn {
+                width: 100% !important;
+                min-height: 34px !important;
+                margin: 0 !important;
+                padding: 7px 10px !important;
+                display: flex !important;
+                align-items: center !important;
+                justify-content: space-between !important;
+                gap: 8px !important;
+                border: none !important;
+                border-radius: 8px !important;
+                background: transparent !important;
+                color: var(--GBK02A, #191b1f) !important;
+                font-family: inherit !important;
+                text-align: left !important;
+                cursor: pointer !important;
+                transition: background-color .15s ease !important;
+            }
+            #${PANEL_ID} .zcv-group-btn:hover {
+                background-color: color-mix(in srgb, var(--GBK02A, #191b1f) 4%, transparent) !important;
+            }
+            #${PANEL_ID} .zcv-group-left {
+                display: flex !important;
+                align-items: center !important;
+                gap: 7px !important;
+                font-size: 13px !important;
+                font-weight: 600 !important;
+            }
+            #${PANEL_ID} .zcv-chevron {
+                display: inline-flex !important;
+                color: var(--GBK06A, #9196a1) !important;
+                transform: rotate(0deg) !important;
+                transition: transform .18s ease !important;
+            }
+            #${PANEL_ID} .zcv-group.zcv-open .zcv-chevron { transform: rotate(90deg) !important; }
+            #${PANEL_ID} .zcv-badge {
+                font-size: 11px !important;
+                font-weight: 500 !important;
+                color: var(--GBK06A, #9196a1) !important;
+                background-color: color-mix(in srgb, var(--GBK02A, #191b1f) 6%, transparent) !important;
+                padding: 1px 7px !important;
+                border-radius: 999px !important;
+                font-variant-numeric: tabular-nums !important;
+            }
+            #${PANEL_ID} .zcv-badge.zcv-all-on {
+                color: var(--MapInfo, #1772f6) !important;
+                background-color: color-mix(in srgb, var(--MapInfo, #1772f6) 11%, transparent) !important;
+            }
+            #${PANEL_ID} .zcv-group-items {
+                display: none !important;
+                padding: 0 2px 4px !important;
+            }
+            #${PANEL_ID} .zcv-group.zcv-open .zcv-group-items { display: block !important; }
+
+            #${PANEL_ID} .zcv-item { margin: 1px 0 !important; }
+            #${PANEL_ID} label.zcv-row {
+                display: flex !important;
+                align-items: center !important;
+                justify-content: space-between !important;
+                gap: 12px !important;
+                padding: 7px 10px !important;
+                margin: 0 !important;
+                border-radius: 8px !important;
+                cursor: pointer !important;
+                font-weight: 400 !important;
+                transition: background-color .14s ease !important;
+            }
+            #${PANEL_ID} label.zcv-row:hover {
+                background-color: color-mix(in srgb, var(--GBK02A, #191b1f) 4%, transparent) !important;
+            }
+            #${PANEL_ID} .zcv-row-text {
+                flex: 1 1 auto !important;
+                min-width: 0 !important;
+                display: flex !important;
+                flex-direction: column !important;
+                gap: 2px !important;
+            }
+            #${PANEL_ID} .zcv-label {
+                font-size: 13px !important;
+                color: var(--GBK02A, #191b1f) !important;
+                line-height: 1.4 !important;
+                font-weight: 400 !important;
+            }
+            #${PANEL_ID} .zcv-hint {
+                font-size: 11px !important;
+                color: var(--GBK06A, #9196a1) !important;
+                line-height: 1.35 !important;
+            }
+            #${PANEL_ID} .zcv-item input[type="checkbox"] {
+                position: absolute !important;
+                opacity: 0 !important;
+                width: 1px !important;
+                height: 1px !important;
+                margin: 0 !important;
+                padding: 0 !important;
+                pointer-events: none !important;
+            }
+            #${PANEL_ID} .zcv-switch {
+                position: relative !important;
+                display: inline-block !important;
+                width: 34px !important;
+                height: 20px !important;
+                flex: 0 0 34px !important;
+                border-radius: 999px !important;
+                background-color: rgba(120, 120, 128, 0.26) !important;
+                transition: background-color .18s ease !important;
+                vertical-align: middle !important;
+            }
+            html[data-theme="dark"] #${PANEL_ID} .zcv-switch {
+                background-color: rgba(120, 120, 128, 0.36) !important;
+            }
+            #${PANEL_ID} .zcv-switch::after {
+                content: "" !important;
+                position: absolute !important;
+                top: 2px !important;
+                left: 2px !important;
+                width: 16px !important;
+                height: 16px !important;
+                border-radius: 50% !important;
+                background: #ffffff !important;
+                box-shadow: 0 1px 3px rgba(0, 0, 0, 0.28), 0 1px 1px rgba(0, 0, 0, 0.12) !important;
+                transition: transform .18s cubic-bezier(.2, .8, .2, 1) !important;
+            }
+            #${PANEL_ID} input:checked + .zcv-switch {
+                background-color: var(--MapInfo, #1772f6) !important;
+            }
+            #${PANEL_ID} input:checked + .zcv-switch::after {
+                transform: translateX(14px) !important;
+            }
+            #${PANEL_ID} input:focus-visible + .zcv-switch {
+                box-shadow: 0 0 0 3px color-mix(in srgb, var(--MapInfo, #1772f6) 25%, transparent) !important;
+            }
+
+            #${PANEL_ID} .zcv-width-row {
+                display: flex !important;
+                align-items: center !important;
+                justify-content: space-between !important;
+                gap: 12px !important;
+                padding: 7px 10px !important;
+                margin: 1px 0 !important;
+                border-radius: 8px !important;
+            }
+            #${PANEL_ID} .zcv-width-row:hover {
+                background-color: color-mix(in srgb, var(--GBK02A, #191b1f) 4%, transparent) !important;
+            }
+            #${PANEL_ID} .zcv-width-row.zcv-disabled .zcv-label { color: var(--GBK06A, #9196a1) !important; }
+            #${PANEL_ID} .zcv-width-row select {
+                width: 112px !important;
+                height: 28px !important;
+                flex: 0 0 112px !important;
+                margin: 0 !important;
+                padding: 0 24px 0 10px !important;
+                border-radius: 6px !important;
+                border: 1px solid var(--GBK09A, #e5e6eb) !important;
+                background-color: var(--GBK99A, #ffffff) !important;
+                background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12'><path d='M3 4.5L6 7.5L9 4.5' fill='none' stroke='%239196a1' stroke-width='1.4' stroke-linecap='round' stroke-linejoin='round'/></svg>") !important;
+                background-repeat: no-repeat !important;
+                background-position: right 8px center !important;
+                color: var(--GBK02A, #191b1f) !important;
+                font-family: inherit !important;
+                font-size: 12px !important;
+                line-height: 26px !important;
+                cursor: pointer !important;
+                appearance: none !important;
+                -webkit-appearance: none !important;
+                transition: border-color .15s ease, opacity .15s ease !important;
+            }
+            #${PANEL_ID} .zcv-width-row select:hover:not(:disabled) {
+                border-color: var(--GBK06A, #9196a1) !important;
+            }
+            #${PANEL_ID} .zcv-width-row select:disabled {
+                opacity: 0.45 !important;
+                cursor: not-allowed !important;
+            }
+
+            #${PANEL_ID} .zcv-empty {
+                display: none;
+                padding: 22px 10px 20px !important;
+                text-align: center !important;
+                color: var(--GBK06A, #9196a1) !important;
                 font-size: 12px !important;
             }
+            #${PANEL_ID} .zcv-foot {
+                flex: 0 0 auto !important;
+                padding: 7px 14px !important;
+                border-top: 1px solid var(--GBK09A, #e5e6eb) !important;
+                display: flex !important;
+                align-items: center !important;
+                justify-content: space-between !important;
+                font-size: 11px !important;
+                color: var(--GBK06A, #9196a1) !important;
+            }
         `;
-        (document.head || document.documentElement).appendChild(style);
+    }
+
+    const MUTEX_HINTS = {
+        blankCollapse: '与「自动展开全部阅读全文」互斥',
+        autoExpandExcerpt: '与「点击两侧空白收起回答」互斥'
+    };
+
+    function isSearchActive(panel) {
+        const input = panel && panel.querySelector('.zcv-search input');
+        return !!(input && input.value.trim());
+    }
+
+    function refreshPanelFilter() {
+        const panel = document.getElementById(PANEL_ID);
+        if (!panel) return;
+        const searchInput = panel.querySelector('.zcv-search input');
+        const rawQuery = searchInput ? searchInput.value : '';
+        const query = rawQuery.trim().toLowerCase();
+        const terms = query ? query.split(/\s+/).filter(Boolean) : [];
+        const searchWrap = panel.querySelector('.zcv-search');
+        if (searchWrap) searchWrap.classList.toggle('zcv-has-query', rawQuery.length > 0);
+
+        const groups = panel.querySelectorAll('.zcv-body .zcv-group');
+        let totalOn = 0;
+        let totalAll = 0;
+        let visibleTotal = 0;
+
+        groups.forEach(function (groupEl) {
+            const gi = parseInt(groupEl.getAttribute('data-zcv-group') || '0', 10) || 0;
+            const items = groupEl.querySelectorAll('.zcv-item');
+            let onCount = 0;
+            let itemTotal = 0;
+            let matchCount = 0;
+
+            items.forEach(function (item) {
+                const key = item.getAttribute('data-zcv-key');
+                if (key !== 'contentWidth') {
+                    itemTotal++;
+                    if (OPTIONS[key]) onCount++;
+                }
+                const hay = item.getAttribute('data-zcv-search') || '';
+                const matched = !terms.length || terms.every(function (t) { return hay.indexOf(t) !== -1; });
+                item.style.display = matched ? '' : 'none';
+                if (matched) matchCount++;
+            });
+
+            totalOn += onCount;
+            totalAll += itemTotal;
+            visibleTotal += terms.length ? matchCount : 1;
+
+            const isOpen = terms.length ? matchCount > 0 : !!groupOpen[gi];
+            groupEl.classList.toggle('zcv-open', isOpen);
+            groupEl.style.display = terms.length && matchCount === 0 ? 'none' : '';
+            const gBtn = groupEl.querySelector('.zcv-group-btn');
+            if (gBtn) gBtn.setAttribute('aria-expanded', isOpen ? 'true' : 'false');
+            const badge = groupEl.querySelector('.zcv-badge');
+            if (badge) {
+                badge.textContent = onCount + '/' + itemTotal;
+                badge.classList.toggle('zcv-all-on', onCount === itemTotal);
+            }
+        });
+
+        const filterBar = panel.querySelector('.zcv-filter-bar');
+        if (filterBar) {
+            filterBar.classList.toggle('zcv-visible', !!query);
+            const countEl = filterBar.querySelector('.zcv-filter-count');
+            if (countEl) {
+                let matchedOptions = 0;
+                panel.querySelectorAll('.zcv-item').forEach(function (it) {
+                    if (it.style.display !== 'none') matchedOptions++;
+                });
+                countEl.textContent = '匹配 ' + matchedOptions + ' 项';
+            }
+        }
+        const emptyEl = panel.querySelector('.zcv-empty');
+        if (emptyEl) {
+            const showEmpty = terms.length > 0 && visibleTotal === 0;
+            emptyEl.style.display = showEmpty ? 'block' : 'none';
+            if (showEmpty) emptyEl.textContent = '未找到匹配「' + rawQuery.trim() + '」的功能';
+        }
+        const footCount = panel.querySelector('.zcv-foot-count');
+        if (footCount) footCount.textContent = '启用 ' + totalOn + '/' + totalAll;
     }
 
     function syncPanel() {
+        const panel = document.getElementById(PANEL_ID);
+        const toggle = document.getElementById(TOGGLE_ID);
+        if (toggle) {
+            toggle.classList.toggle('zcv-active', !!OPTIONS.panelOpen);
+            toggle.setAttribute('aria-expanded', OPTIONS.panelOpen ? 'true' : 'false');
+            toggle.title = OPTIONS.panelOpen ? '关闭知乎净界面板 (Esc)' : '知乎净界面板';
+        }
+        if (!panel) return;
+        panel.style.display = OPTIONS.panelOpen ? 'flex' : 'none';
+
         for (const [, items] of FEATURE_GROUPS) {
             for (const [key] of items) {
                 const input = document.getElementById(`${PANEL_ID}-${key}`);
-                if (input) input.checked = !!OPTIONS[key];
+                if (input && input.type === 'checkbox') input.checked = !!OPTIONS[key];
             }
         }
-        const widthSelect = document.getElementById(`${PANEL_ID}-contentWidth`);
-        if (widthSelect) widthSelect.value = String(OPTIONS.contentWidth);
-        const panel = document.getElementById(PANEL_ID);
-        if (panel) {
-            panel.style.setProperty('display', OPTIONS.panelOpen ? 'flex' : 'none', 'important');
+
+        const select = document.getElementById(`${PANEL_ID}-contentWidth`);
+        if (select) {
+            if (select.value !== String(OPTIONS.contentWidth)) select.value = String(OPTIONS.contentWidth);
+            select.disabled = !OPTIONS.centerContent;
+            const widthRow = select.closest('.zcv-width-row');
+            if (widthRow) {
+                widthRow.classList.toggle('zcv-disabled', !OPTIONS.centerContent);
+                const hint = widthRow.querySelector('.zcv-width-hint');
+                if (hint) hint.style.display = OPTIONS.centerContent ? 'none' : 'block';
+            }
         }
+
+        refreshPanelFilter();
     }
 
-    function togglePanel() {
-        OPTIONS.panelOpen = !OPTIONS.panelOpen;
-        saveOptions();
+    function setPanelOpen(open) {
+        OPTIONS.panelOpen = !!open;
+        const panel = document.getElementById(PANEL_ID);
+        if (panel && !OPTIONS.panelOpen) {
+            const input = panel.querySelector('.zcv-search input');
+            if (input) input.value = '';
+            const body = panel.querySelector('.zcv-body');
+            if (body) body.scrollTop = 0;
+        }
         syncPanel();
     }
 
-    function ensurePanel() {
-        ensurePanelStyle();
-        if (document.getElementById(TOGGLE_ID)) {
-            syncPanel();
-            return;
+    function togglePanel() {
+        setPanelOpen(!OPTIONS.panelOpen);
+    }
+
+    function makeSwitchRow(key, label) {
+        const item = document.createElement('div');
+        item.className = 'zcv-item';
+        item.setAttribute('data-zcv-key', key);
+        item.setAttribute('data-zcv-search', (label + ' ' + key + ' ' + (FEATURE_KEYWORDS[key] || '')).toLowerCase());
+
+        const row = document.createElement('label');
+        row.className = 'zcv-row';
+
+        const textWrap = document.createElement('span');
+        textWrap.className = 'zcv-row-text';
+        const labelSpan = document.createElement('span');
+        labelSpan.className = 'zcv-label';
+        labelSpan.textContent = label;
+        textWrap.appendChild(labelSpan);
+
+        if (MUTEX_HINTS[key]) {
+            const hint = document.createElement('span');
+            hint.className = 'zcv-hint';
+            hint.textContent = MUTEX_HINTS[key];
+            textWrap.appendChild(hint);
         }
-        const toggle = document.createElement('button');
-        toggle.id = TOGGLE_ID;
-        toggle.type = 'button';
-        toggle.textContent = '⚙';
-        toggle.title = '知乎净化设置';
-        toggle.addEventListener('click', function (event) {
-            event.stopPropagation();
-            togglePanel();
-        });
 
-        const panel = document.createElement('div');
-        panel.id = PANEL_ID;
-        panel.addEventListener('click', function (event) {
-            event.stopPropagation();
-        });
-
-        const head = document.createElement('div');
-        head.className = 'zcv-head';
-        const title = document.createElement('span');
-        title.textContent = '知乎净界设置';
-        const closeBtn = document.createElement('button');
-        closeBtn.type = 'button';
-        closeBtn.className = 'zcv-close';
-        closeBtn.textContent = '收起';
-        closeBtn.addEventListener('click', function () {
-            OPTIONS.panelOpen = false;
+        const input = document.createElement('input');
+        input.id = `${PANEL_ID}-${key}`;
+        input.type = 'checkbox';
+        input.checked = !!OPTIONS[key];
+        input.addEventListener('change', function () {
+            const next = input.checked;
+            if (next && key === 'blankCollapse') OPTIONS.autoExpandExcerpt = false;
+            if (next && key === 'autoExpandExcerpt') OPTIONS.blankCollapse = false;
+            OPTIONS[key] = next;
             saveOptions();
+            apply(true);
             syncPanel();
         });
-        head.appendChild(title);
-        head.appendChild(closeBtn);
 
-        const actions = document.createElement('div');
-        actions.className = 'zcv-actions';
-        const presets = [
-            ['全选', () => {
-                for (const [, items] of FEATURE_GROUPS) {
-                    for (const [key] of items) OPTIONS[key] = true;
-                }
-            }],
-            ['默认', () => {
-                for (const [, items] of FEATURE_GROUPS) {
-                    for (const [key] of items) OPTIONS[key] = DEFAULTS[key];
-                }
-                OPTIONS.contentWidth = DEFAULTS.contentWidth;
-            }],
-            ['全关', () => {
-                for (const [, items] of FEATURE_GROUPS) {
-                    for (const [key] of items) OPTIONS[key] = false;
-                }
-            }]
-        ];
-        for (const [label, fn] of presets) {
-            const btn = document.createElement('button');
-            btn.type = 'button';
-            btn.textContent = label;
-            btn.addEventListener('click', function () {
-                fn();
-                saveOptions();
-                apply(true);
-                syncPanel();
-            });
-            actions.appendChild(btn);
-        }
+        const sw = document.createElement('span');
+        sw.className = 'zcv-switch';
+        sw.setAttribute('aria-hidden', 'true');
 
-        const body = document.createElement('div');
-        body.className = 'zcv-body';
-        for (const [groupName, items] of FEATURE_GROUPS) {
-            const groupEl = document.createElement('div');
-            groupEl.className = 'zcv-group';
-            groupEl.textContent = groupName;
-            body.appendChild(groupEl);
-            for (const [key, label] of items) {
-                const row = document.createElement('label');
-                row.className = 'zcv-row';
-                const input = document.createElement('input');
-                input.id = `${PANEL_ID}-${key}`;
-                input.type = 'checkbox';
-                input.checked = !!OPTIONS[key];
-                input.addEventListener('change', function () {
-                    OPTIONS[key] = input.checked;
-                    saveOptions();
-                    apply(true);
-                });
-                row.appendChild(input);
-                row.appendChild(document.createTextNode(label));
-                body.appendChild(row);
-            }
-        }
+        row.appendChild(textWrap);
+        row.appendChild(input);
+        row.appendChild(sw);
+        item.appendChild(row);
+        return item;
+    }
+
+    function makeWidthRow() {
+        const item = document.createElement('div');
+        item.className = 'zcv-item';
+        item.setAttribute('data-zcv-key', 'contentWidth');
+        item.setAttribute('data-zcv-search', ('内容宽度 宽度 width px ' + VALID_WIDTHS.join(' ')).toLowerCase());
 
         const widthRow = document.createElement('div');
         widthRow.className = 'zcv-width-row';
-        const widthLabel = document.createElement('span');
-        widthLabel.textContent = '内容宽度';
+
+        const textWrap = document.createElement('span');
+        textWrap.className = 'zcv-row-text';
+        const labelSpan = document.createElement('span');
+        labelSpan.className = 'zcv-label';
+        labelSpan.textContent = '内容宽度';
+        textWrap.appendChild(labelSpan);
+        const hint = document.createElement('span');
+        hint.className = 'zcv-hint zcv-width-hint';
+        hint.textContent = '需开启「主内容居中/自适应拉宽」';
+        hint.style.display = OPTIONS.centerContent ? 'none' : 'block';
+        textWrap.appendChild(hint);
+
         const select = document.createElement('select');
         select.id = `${PANEL_ID}-contentWidth`;
+        select.setAttribute('aria-label', '内容宽度');
         for (const w of VALID_WIDTHS) {
             const opt = document.createElement('option');
             opt.value = String(w);
-            opt.textContent = w + ' px' + (w === 1000 ? '（默认）' : '');
+            opt.textContent = w + ' px' + (w === DEFAULTS.contentWidth ? '（默认）' : '');
             select.appendChild(opt);
         }
         select.value = String(OPTIONS.contentWidth);
+        select.disabled = !OPTIONS.centerContent;
         select.addEventListener('change', function () {
             const w = parseInt(select.value, 10);
             if (VALID_WIDTHS.includes(w)) {
                 OPTIONS.contentWidth = w;
                 saveOptions();
                 apply(true);
+                syncPanel();
             }
         });
-        widthRow.appendChild(widthLabel);
+
+        widthRow.appendChild(textWrap);
         widthRow.appendChild(select);
+        item.appendChild(widthRow);
+        return item;
+    }
+
+    function clearPanelSearch(panel, focusInput) {
+        const input = panel.querySelector('.zcv-search input');
+        if (input) {
+            input.value = '';
+            if (focusInput) input.focus();
+        }
+        refreshPanelFilter();
+    }
+
+    function ensurePanel() {
+        ensurePanelStyle();
+        const host = document.body || document.documentElement;
+        if (!host) return;
+
+        let toggle = document.getElementById(TOGGLE_ID);
+        if (!toggle) {
+            toggle = document.createElement('button');
+            toggle.id = TOGGLE_ID;
+            toggle.type = 'button';
+            toggle.innerHTML = ICON_SLIDERS;
+            toggle.setAttribute('aria-label', '知乎净界设置');
+            toggle.setAttribute('aria-expanded', 'false');
+            toggle.title = '知乎净界面板';
+            toggle.addEventListener('click', function (event) {
+                event.preventDefault();
+                event.stopPropagation();
+                togglePanel();
+            });
+            host.appendChild(toggle);
+        } else if (!toggle.querySelector('svg')) {
+            toggle.textContent = '';
+            toggle.innerHTML = ICON_SLIDERS;
+        }
+
+        let panel = document.getElementById(PANEL_ID);
+        if (panel && !panel.querySelector('.zcv-group')) {
+            panel.remove();
+            panel = null;
+        }
+        if (panel) {
+            syncPanel();
+            return;
+        }
+
+        panel = document.createElement('div');
+        panel.id = PANEL_ID;
+        panel.setAttribute('role', 'dialog');
+        panel.setAttribute('aria-label', '知乎净界设置');
+        panel.addEventListener('click', function (event) {
+            event.stopPropagation();
+        });
+        panel.addEventListener('mousedown', function (event) {
+            event.stopPropagation();
+        });
+
+        const head = document.createElement('div');
+        head.className = 'zcv-head';
+        const brand = document.createElement('div');
+        brand.className = 'zcv-brand';
+        const brandIcon = document.createElement('span');
+        brandIcon.className = 'zcv-brand-icon';
+        brandIcon.innerHTML = ICON_SLIDERS;
+        const titleEl = document.createElement('span');
+        titleEl.className = 'zcv-title';
+        titleEl.textContent = '知乎净界';
+        const verEl = document.createElement('span');
+        verEl.className = 'zcv-ver';
+        verEl.textContent = 'v1.1.0';
+        brand.appendChild(brandIcon);
+        brand.appendChild(titleEl);
+        brand.appendChild(verEl);
+
+        const closeBtn = document.createElement('button');
+        closeBtn.type = 'button';
+        closeBtn.className = 'zcv-close';
+        closeBtn.innerHTML = ICON_CLOSE;
+        closeBtn.setAttribute('aria-label', '关闭面板');
+        closeBtn.title = '关闭 (Esc)';
+        closeBtn.addEventListener('click', function (event) {
+            event.stopPropagation();
+            setPanelOpen(false);
+        });
+        head.appendChild(brand);
+        head.appendChild(closeBtn);
+
+        const top = document.createElement('div');
+        top.className = 'zcv-top';
+        const presets = document.createElement('div');
+        presets.className = 'zcv-presets';
+
+        const presetDefault = document.createElement('button');
+        presetDefault.type = 'button';
+        presetDefault.className = 'zcv-preset';
+        presetDefault.textContent = '恢复默认';
+        presetDefault.title = '全部 ' + ALL_SWITCH_KEYS.length + ' 个开关与内容宽度恢复默认';
+        presetDefault.addEventListener('click', function (event) {
+            event.stopPropagation();
+            for (const k of Object.keys(DEFAULTS)) {
+                if (k !== 'panelOpen') OPTIONS[k] = DEFAULTS[k];
+            }
+            saveOptions();
+            apply(true);
+            syncPanel();
+        });
+
+        const presetMinimal = document.createElement('button');
+        presetMinimal.type = 'button';
+        presetMinimal.className = 'zcv-preset zcv-preset-minimal';
+        presetMinimal.textContent = '极简隐藏';
+        presetMinimal.title = '开启全部纯隐藏开关，关闭点击收起/自动展开，保留居中、美化与防重叠修复';
+        presetMinimal.addEventListener('click', function (event) {
+            event.stopPropagation();
+            for (const k of HIDE_ONLY_KEYS) OPTIONS[k] = true;
+            for (const k of INTERACTION_OFF_KEYS) OPTIONS[k] = false;
+            for (const k of PROTECTION_KEYS) OPTIONS[k] = true;
+            saveOptions();
+            apply(true);
+            syncPanel();
+        });
+
+        const presetOff = document.createElement('button');
+        presetOff.type = 'button';
+        presetOff.className = 'zcv-preset';
+        presetOff.textContent = '全部关闭';
+        presetOff.title = '关闭全部 ' + ALL_SWITCH_KEYS.length + ' 个功能开关（面板保留）';
+        presetOff.addEventListener('click', function (event) {
+            event.stopPropagation();
+            for (const key of ALL_SWITCH_KEYS) OPTIONS[key] = false;
+            saveOptions();
+            apply(true);
+            syncPanel();
+        });
+
+        presets.appendChild(presetDefault);
+        presets.appendChild(presetMinimal);
+        presets.appendChild(presetOff);
+
+        const searchWrap = document.createElement('div');
+        searchWrap.className = 'zcv-search';
+        searchWrap.innerHTML = ICON_SEARCH;
+        const searchInput = document.createElement('input');
+        searchInput.type = 'text';
+        searchInput.placeholder = '搜索功能，如：直答 / 卡片 / 居中';
+        searchInput.setAttribute('aria-label', '搜索功能开关');
+        searchInput.addEventListener('input', function () {
+            refreshPanelFilter();
+        });
+        searchInput.addEventListener('keydown', function (event) {
+            if (event.key !== 'Escape') event.stopPropagation();
+        });
+        const clearBtn = document.createElement('button');
+        clearBtn.type = 'button';
+        clearBtn.className = 'zcv-search-clear';
+        clearBtn.textContent = '×';
+        clearBtn.setAttribute('aria-label', '清除搜索');
+        clearBtn.addEventListener('click', function (event) {
+            event.stopPropagation();
+            clearPanelSearch(panel, true);
+        });
+        searchWrap.appendChild(searchInput);
+        searchWrap.appendChild(clearBtn);
+
+        top.appendChild(presets);
+        top.appendChild(searchWrap);
+
+        const filterBar = document.createElement('div');
+        filterBar.className = 'zcv-filter-bar';
+        const filterCount = document.createElement('span');
+        filterCount.className = 'zcv-filter-count';
+        const filterReset = document.createElement('button');
+        filterReset.type = 'button';
+        filterReset.className = 'zcv-filter-reset';
+        filterReset.textContent = '清除筛选';
+        filterReset.addEventListener('click', function (event) {
+            event.stopPropagation();
+            clearPanelSearch(panel, true);
+        });
+        filterBar.appendChild(filterCount);
+        filterBar.appendChild(filterReset);
+
+        const body = document.createElement('div');
+        body.className = 'zcv-body';
+        FEATURE_GROUPS.forEach(function (group, gi) {
+            const [groupTitle, items] = group;
+            const groupEl = document.createElement('div');
+            groupEl.className = 'zcv-group' + (groupOpen[gi] ? ' zcv-open' : '');
+            groupEl.setAttribute('data-zcv-group', String(gi));
+
+            const gBtn = document.createElement('button');
+            gBtn.type = 'button';
+            gBtn.className = 'zcv-group-btn';
+            gBtn.setAttribute('aria-expanded', groupOpen[gi] ? 'true' : 'false');
+
+            const gLeft = document.createElement('span');
+            gLeft.className = 'zcv-group-left';
+            const chevron = document.createElement('span');
+            chevron.className = 'zcv-chevron';
+            chevron.innerHTML = ICON_CHEVRON;
+            const gName = document.createElement('span');
+            gName.className = 'zcv-group-name';
+            gName.textContent = groupTitle;
+            gLeft.appendChild(chevron);
+            gLeft.appendChild(gName);
+
+            const badge = document.createElement('span');
+            badge.className = 'zcv-badge';
+
+            gBtn.appendChild(gLeft);
+            gBtn.appendChild(badge);
+            gBtn.addEventListener('click', function (event) {
+                event.stopPropagation();
+                const wasSearching = isSearchActive(panel);
+                if (wasSearching) {
+                    const input = panel.querySelector('.zcv-search input');
+                    if (input) input.value = '';
+                }
+                groupOpen[gi] = !groupOpen[gi];
+                saveGroupOpen();
+                refreshPanelFilter();
+            });
+
+            const itemsWrap = document.createElement('div');
+            itemsWrap.className = 'zcv-group-items';
+            for (const [key, label] of items) {
+                itemsWrap.appendChild(makeSwitchRow(key, label));
+                if (key === 'centerContent') itemsWrap.appendChild(makeWidthRow());
+            }
+
+            groupEl.appendChild(gBtn);
+            groupEl.appendChild(itemsWrap);
+            body.appendChild(groupEl);
+        });
+
+        const emptyEl = document.createElement('div');
+        emptyEl.className = 'zcv-empty';
+        body.appendChild(emptyEl);
+
+        const foot = document.createElement('div');
+        foot.className = 'zcv-foot';
+        const footTip = document.createElement('span');
+        footTip.textContent = '点击面板外空白或按 Esc 关闭';
+        const footCount = document.createElement('span');
+        footCount.className = 'zcv-foot-count';
+        foot.appendChild(footTip);
+        foot.appendChild(footCount);
 
         panel.appendChild(head);
-        panel.appendChild(actions);
+        panel.appendChild(top);
+        panel.appendChild(filterBar);
         panel.appendChild(body);
-        panel.appendChild(widthRow);
+        panel.appendChild(foot);
 
-        (document.body || document.documentElement).appendChild(toggle);
-        (document.body || document.documentElement).appendChild(panel);
+        host.appendChild(panel);
         syncPanel();
     }
 
@@ -477,56 +1249,62 @@
         return true;
     }
 
+    function clearPageHeaderInline(ph) {
+        for (const prop of ['left', 'right', 'width', 'max-width', 'margin-left', 'margin-right']) {
+            ph.style.removeProperty(prop);
+        }
+        delete ph.dataset.zcvHeaderSynced;
+    }
+
     function syncPageHeader(width) {
+        const am = document.querySelector('.App-main');
+        const targetW = (am && am.getBoundingClientRect().width > 200)
+            ? am.getBoundingClientRect().width
+            : Math.min(width, Math.max(0, window.innerWidth - 32));
+        const targetX = (am && am.getBoundingClientRect().width > 200)
+            ? am.getBoundingClientRect().left
+            : Math.max(0, Math.round((window.innerWidth - targetW) / 2));
         for (const ph of document.querySelectorAll('.PageHeader')) {
-            if (!ph.querySelector('.SearchTabs')) continue;
-            if (!OPTIONS.centerContent || OPTIONS.hideSearchTopTabs) {
-                if (ph.dataset.zcvHeaderFixed === '1') {
-                    ph.style.removeProperty('left');
-                    ph.style.removeProperty('right');
-                    ph.style.removeProperty('margin-left');
-                    ph.style.removeProperty('margin-right');
-                    ph.style.removeProperty('width');
-                    ph.style.removeProperty('max-width');
-                    delete ph.dataset.zcvHeaderFixed;
-                }
+            if (ph.querySelector('.SearchTabs') && OPTIONS.hideSearchTopTabs) {
+                if (ph.dataset.zcvHeaderSynced === '1') clearPageHeaderInline(ph);
                 continue;
             }
-            let targetX = Math.max(0, (window.innerWidth - width) / 2);
-            let targetW = width;
-            const sm = document.querySelector('.SearchMain');
-            if (sm && sm.getClientRects().length && sm.getBoundingClientRect().width > 100) {
-                const r = sm.getBoundingClientRect();
-                targetX = r.left;
-                targetW = r.width;
+            if (!OPTIONS.centerContent) {
+                if (ph.dataset.zcvHeaderSynced === '1') clearPageHeaderInline(ph);
+                continue;
             }
-            const cs = window.getComputedStyle(ph);
-            const curLeft = parseFloat(cs.left) || 0;
-            const rect = ph.getBoundingClientRect();
-            const newLeft = Math.round((curLeft + (targetX - rect.left)) * 100) / 100;
-            if (ph.dataset.zcvHeaderFixed !== '1' || Math.abs(rect.left - targetX) > 1 || Math.abs(rect.width - targetW) > 1) {
+            const offsetParent = ph.offsetParent || document.documentElement;
+            const opLeft = offsetParent.getBoundingClientRect().left + (parseFloat(getComputedStyle(offsetParent).borderLeftWidth) || 0);
+            const curLeftCss = parseFloat(window.getComputedStyle(ph).left) || 0;
+            const curX = ph.getBoundingClientRect().left;
+            let desiredCssLeft;
+            if (window.getComputedStyle(ph).position === 'fixed') {
+                desiredCssLeft = targetX;
+            } else {
+                desiredCssLeft = (targetX - opLeft) + curLeftCss;
+            }
+            const curInlineLeft = parseFloat(ph.style.getPropertyValue('left'));
+            const wantW = Math.round(targetW);
+            const alreadyOk = ph.dataset.zcvHeaderSynced === '1' &&
+                Math.abs(ph.getBoundingClientRect().width - wantW) <= 1 &&
+                Math.abs(curX - targetX) <= 1 &&
+                !isNaN(curInlineLeft) &&
+                Math.abs(curInlineLeft - desiredCssLeft) <= 1;
+            if (!alreadyOk) {
+                ph.style.setProperty('left', Math.round(desiredCssLeft) + 'px', 'important');
+                ph.style.setProperty('right', 'auto', 'important');
+                ph.style.setProperty('width', wantW + 'px', 'important');
+                ph.style.setProperty('max-width', wantW + 'px', 'important');
                 ph.style.setProperty('margin-left', '0px', 'important');
                 ph.style.setProperty('margin-right', '0px', 'important');
-                ph.style.setProperty('right', 'auto', 'important');
-                ph.style.setProperty('left', newLeft + 'px', 'important');
-                ph.style.setProperty('width', Math.round(targetW) + 'px', 'important');
-                ph.style.setProperty('max-width', Math.round(targetW) + 'px', 'important');
-                ph.dataset.zcvHeaderFixed = '1';
+                ph.dataset.zcvHeaderSynced = '1';
             }
         }
-        for (const tabs of document.querySelectorAll('.SearchTabs')) {
-            const p = tabs.parentElement;
-            if (!p || p === document.body || p.id === 'root') continue;
-            if (p.children.length !== 1) continue;
-            const shouldHide = OPTIONS.hideSearchTopTabs;
-            if (shouldHide) {
-                if (!p.hasAttribute('data-zcv-tabs-wrap')) p.setAttribute('data-zcv-tabs-wrap', '1');
-            } else if (p.hasAttribute('data-zcv-tabs-wrap')) {
-                p.removeAttribute('data-zcv-tabs-wrap');
+        for (const w of document.querySelectorAll('[data-zcv-tabs-wrap]')) w.removeAttribute('data-zcv-tabs-wrap');
+        if (OPTIONS.hideSearchTopTabs) {
+            for (const st of document.querySelectorAll('.App-main div:has(> .SearchTabs.SearchTab-bottomShadow)')) {
+                if (st.getAttribute('data-zcv-tabs-wrap') !== '1') st.setAttribute('data-zcv-tabs-wrap', '1');
             }
-        }
-        if (!OPTIONS.hideSearchTopTabs) {
-            for (const p of document.querySelectorAll('[data-zcv-tabs-wrap]')) p.removeAttribute('data-zcv-tabs-wrap');
         }
     }
 
@@ -540,9 +1318,28 @@
         }
         const rules = [];
         const width = OPTIONS.contentWidth || 1000;
-        rules.push(`:root { --zhihu-clean-width: ${width}px; }`);
+        rules.push(`:root { --zhihu-clean-width: ${width}px; --zcv-page-bg: ${(OPTIONS.centerContent || OPTIONS.polishCards) ? 'var(--GBK10C, #f4f6f9)' : 'var(--GBK99A, #ffffff)'}; --zcv-header-bg: color-mix(in srgb, var(--GBK99A, #ffffff) 84%, transparent); }`);
         rules.push('[data-zcv-tabs-wrap] { display: none !important; }');
 
+        if (OPTIONS.clickCollapseComment) {
+            rules.push(`
+                body .Comments-container,
+                body .Comments-container p,
+                body .Comments-container .CommentContent {
+                    cursor: zoom-out !important;
+                }
+                body .Comments-container button,
+                body .Comments-container a,
+                body .Comments-container [role="button"] {
+                    cursor: pointer !important;
+                }
+                body .Comments-container input,
+                body .Comments-container textarea,
+                body .Comments-container [contenteditable="true"] {
+                    cursor: text !important;
+                }
+            `);
+        }
         if (OPTIONS.fixExcerptOverlap) {
             rules.push(`
                 body .RichContent.is-collapsed { padding-bottom: 0 !important; }
@@ -704,16 +1501,20 @@
             `);
         }
 
-        rules.push(`:root { --zhihu-clean-width: ${width}px; }`);
+        rules.push(`:root { --zhihu-clean-width: ${width}px; --zcv-page-bg: ${(OPTIONS.centerContent || OPTIONS.polishCards) ? 'var(--GBK10C, #f4f6f9)' : 'var(--GBK99A, #ffffff)'}; --zcv-header-bg: color-mix(in srgb, var(--GBK99A, #ffffff) 84%, transparent); }`);
         if (OPTIONS.centerContent) {
             rules.push(`
+                .css-lyu0oi {
+                    padding-left: 0 !important;
+                    margin-left: 0 !important;
+                }
                 .css-t9zu9r {
                     display: flex !important;
                     justify-content: center !important;
                     align-items: flex-start !important;
-                    width: 100% !important;
-                    max-width: none !important;
-                    flex: 1 1 auto !important;
+                    width: 100vw !important;
+                    max-width: 100vw !important;
+                    flex: 1 1 100% !important;
                     margin-left: 0 !important;
                     margin-right: 0 !important;
                     padding-left: 0 !important;
@@ -721,10 +1522,10 @@
                 }
                 .css-t9zu9r > .css-12c3wuv,
                 .App-main.css-12c3wuv {
-                    width: var(--zhihu-clean-width) !important;
+                    width: min(var(--zhihu-clean-width), calc(100vw - 32px)) !important;
                     min-width: 0 !important;
-                    max-width: var(--zhihu-clean-width) !important;
-                    flex: 0 1 var(--zhihu-clean-width) !important;
+                    max-width: min(var(--zhihu-clean-width), calc(100vw - 32px)) !important;
+                    flex: 0 0 min(var(--zhihu-clean-width), calc(100vw - 32px)) !important;
                     margin-left: auto !important;
                     margin-right: auto !important;
                 }
@@ -802,6 +1603,569 @@
                 }
                 .Topstory-container > .css-1o4togs { flex: 0 0 320px !important; }
             `);
+        }
+
+        if (OPTIONS.centerContent || OPTIONS.polishCards) {
+            rules.push(`
+                html body {
+                    background-color: var(--zcv-page-bg) !important;
+                }
+            `);
+        }
+
+        if (OPTIONS.polishCards) {
+            rules.push(`
+                body header.LeanAppHeaderBar,
+                body .AppHeader {
+                    background-color: var(--zcv-header-bg) !important;
+                    backdrop-filter: blur(12px) saturate(1.4) !important;
+                    -webkit-backdrop-filter: blur(12px) saturate(1.4) !important;
+                    border-bottom: 1px solid var(--GBK09A, #e5e6eb) !important;
+                    box-shadow: 0 1px 6px rgba(0, 0, 0, 0.03) !important;
+                }
+                html[data-theme="dark"] body header.LeanAppHeaderBar,
+                html[data-theme="dark"] body .AppHeader {
+                    box-shadow: 0 2px 10px rgba(0, 0, 0, 0.35) !important;
+                }
+                body header.LeanAppHeaderBar a.css-1o6wncp,
+                body header.LeanAppHeaderBar nav a,
+                body header.LeanAppHeaderBar button.css-f8uegh,
+                body header.LeanAppHeaderBar a.css-f8uegh {
+                    color: var(--GBK04A, #535861) !important;
+                }
+                body header.LeanAppHeaderBar a.css-1o6wncp.is-active,
+                body header.LeanAppHeaderBar a.css-1o6wncp:hover,
+                body header.LeanAppHeaderBar nav a:hover,
+                body header.LeanAppHeaderBar button.css-f8uegh:hover {
+                    color: var(--MapInfo, #1772f6) !important;
+                }
+                html[data-theme="dark"] body header.LeanAppHeaderBar a.css-1o6wncp,
+                html[data-theme="dark"] body header.LeanAppHeaderBar nav a,
+                html[data-theme="dark"] body header.LeanAppHeaderBar button.css-f8uegh,
+                html[data-theme="dark"] body header.LeanAppHeaderBar a.css-f8uegh,
+                html[data-theme="dark"] body .SearchTabs a,
+                html[data-theme="dark"] body .SearchTabs-customFilterEntry {
+                    color: var(--GBK04A, #c2c6cf) !important;
+                }
+                html[data-theme="dark"] body .SearchTabs a.Tabs-link.is-active,
+                html[data-theme="dark"] body .SearchTabs a.is-active,
+                html[data-theme="dark"] body .PageHeader:has(.SearchTabs) a.is-active {
+                    color: var(--MapInfo, #558eff) !important;
+                }
+                html[data-theme="dark"] body .SearchTabs {
+                    background-color: var(--GBK99A, #191b1f) !important;
+                }
+                body header.LeanAppHeaderBar .SearchBar-input {
+                    background-color: color-mix(in srgb, var(--GBK09B, #f3f4f6) 75%, var(--GBK99A, #ffffff)) !important;
+                    border: 1px solid var(--GBK09A, #e5e6eb) !important;
+                    border-radius: 8px !important;
+                    box-shadow: none !important;
+                    transition: background-color .2s ease, border-color .2s ease !important;
+                }
+                body header.LeanAppHeaderBar .SearchBar-input:focus-within {
+                    background-color: var(--GBK99A, #ffffff) !important;
+                    border-color: var(--MapInfo, #1772f6) !important;
+                }
+                body header.LeanAppHeaderBar .SearchBar-input input {
+                    color: var(--GBK02A, #191b1f) !important;
+                    background: transparent !important;
+                }
+                body header.LeanAppHeaderBar .SearchBar-searchButton,
+                body header.LeanAppHeaderBar .SimpleSearchBar-solidSearchButton {
+                    color: var(--GBK04A, #535861) !important;
+                    background-color: transparent !important;
+                }
+                body header.LeanAppHeaderBar .SearchBar-searchButton svg,
+                body header.LeanAppHeaderBar .SimpleSearchBar-solidSearchButton svg {
+                    color: var(--GBK04A, #535861) !important;
+                }
+                html[data-theme="dark"] body aside a,
+                html[data-theme="dark"] body .GlobalSideBar a,
+                html[data-theme="dark"] body .css-txb60n a {
+                    color: var(--GBK04A, #c2c6cf) !important;
+                }
+                html[data-theme="dark"] body aside a:hover {
+                    color: var(--GBK02A, #ffffff) !important;
+                }
+
+                body .Topstory-mainColumnCard {
+                    background: transparent !important;
+                    background-color: transparent !important;
+                    border: none !important;
+                    border-radius: 0 !important;
+                    box-shadow: none !important;
+                    margin: 0 !important;
+                    padding: 0 !important;
+                    overflow: visible !important;
+                }
+                body .Card.SearchResult-Card,
+                body .Card.TopstoryItem {
+                    border-radius: 10px !important;
+                    margin: 0 0 12px 0 !important;
+                    border: 1px solid var(--GBK09A, #ebeced) !important;
+                    background-color: var(--GBK99A, #ffffff) !important;
+                    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.03), 0 4px 12px rgba(0, 0, 0, 0.03) !important;
+                    overflow: hidden !important;
+                    transition: box-shadow .2s ease, border-color .2s ease !important;
+                    box-sizing: border-box !important;
+                }
+                body .Card.SearchResult-Card {
+                    padding-left: 0 !important;
+                    padding-right: 0 !important;
+                }
+                body .TopstoryItem,
+                body .Card.TopstoryItem {
+                    padding: 20px 24px 18px !important;
+                }
+                body .Card.TopstoryItem .Feed,
+                body .TopstoryItem .Feed,
+                body .Card.TopstoryItem .ContentItem,
+                body .TopstoryItem .ContentItem {
+                    padding-left: 0 !important;
+                    padding-right: 0 !important;
+                    margin-left: 0 !important;
+                    margin-right: 0 !important;
+                }
+                body .SearchMain .ListShortcut,
+                body .SearchMain .List,
+                body .SearchMain .List > div:not(.List-item),
+                body .SearchResult-Card > div {
+                    padding-left: 0 !important;
+                    padding-right: 0 !important;
+                    margin-left: 0 !important;
+                    margin-right: 0 !important;
+                    border-left: none !important;
+                    max-width: 100% !important;
+                    box-sizing: border-box !important;
+                }
+                body .SearchMain .List-item {
+                    padding-top: 0 !important;
+                    padding-bottom: 0 !important;
+                    border: none !important;
+                    background: transparent !important;
+                }
+                body .SearchResult-Card > .List-item:not(.List-item .List-item),
+                body .SearchResult-Card > div > .List-item:not(.List-item .List-item) {
+                    padding: 20px 24px 16px !important;
+                    background: transparent !important;
+                    border: none !important;
+                }
+                body .SearchResult-Card > div:not(:has(> .List-item)):not(:has(> .KfeCollection-PcCollegeCard-wrapper)) > .ContentItem {
+                    padding-left: 24px !important;
+                    padding-right: 24px !important;
+                }
+                html[data-theme="dark"] body .Card.SearchResult-Card,
+                html[data-theme="dark"] body .Card.TopstoryItem,
+                html[data-theme="dark"] body .SearchResult-Card {
+                    box-shadow: 0 2px 10px rgba(0, 0, 0, 0.28) !important;
+                }
+                body .Card.SearchResult-Card:hover,
+                body .Card.TopstoryItem:hover,
+                body .SearchResult-Card:hover {
+                    box-shadow: 0 4px 16px rgba(0, 0, 0, 0.08) !important;
+                }
+                html[data-theme="dark"] body .Card.SearchResult-Card:hover,
+                html[data-theme="dark"] body .Card.TopstoryItem:hover,
+                html[data-theme="dark"] body .SearchResult-Card:hover {
+                    border-color: rgba(255, 255, 255, 0.16) !important;
+                }
+
+                body .Card.HotLanding {
+                    padding: 0 !important;
+                    margin: 0 0 14px 0 !important;
+                    border: 1px solid var(--GBK09A, #ebeced) !important;
+                    border-radius: 10px !important;
+                    background-color: var(--GBK99A, #ffffff) !important;
+                    overflow: hidden !important;
+                    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.03), 0 4px 12px rgba(0, 0, 0, 0.03) !important;
+                    position: relative !important;
+                    box-sizing: border-box !important;
+                }
+                body .HotLanding > .List-item {
+                    padding: 20px 24px 16px !important;
+                    margin: 0 !important;
+                    border: none !important;
+                    background: transparent !important;
+                }
+                body .HotLanding .css-15owl46 {
+                    margin: -20px -24px 0 !important;
+                    padding: 20px 24px 18px !important;
+                    border-radius: 10px 10px 0 0 !important;
+                    background: linear-gradient(135deg, color-mix(in srgb, var(--MapInfo, #1772f6) 9%, var(--GBK99A, #ffffff)), var(--GBK99A, #ffffff)) !important;
+                    position: relative !important;
+                    width: auto !important;
+                }
+                body .HotLanding .css-9dohy0 {
+                    display: none !important;
+                }
+                body .HotLanding .css-1tzednl {
+                    background: transparent !important;
+                    background-color: transparent !important;
+                    margin-top: 12px !important;
+                    height: auto !important;
+                    border-radius: 8px !important;
+                }
+                body .HotLanding .css-1tzednl,
+                body .HotLanding .css-ef95jr,
+                body .HotLanding .HotLanding-title {
+                    color: var(--GBK02A, #191b1f) !important;
+                }
+                body .HotLanding-contentList {
+                    background: transparent !important;
+                    background-color: transparent !important;
+                    margin: 14px -24px -16px !important;
+                    padding: 8px 24px 16px !important;
+                    border-top: 1px solid var(--GBK09A, #ebeced) !important;
+                    border-radius: 0 !important;
+                }
+                body .HotLanding-ListTitle {
+                    padding: 4px 0 6px !important;
+                    color: var(--GBK06A, #9196a1) !important;
+                    font-size: 12px !important;
+                }
+                body .HotLanding .HotLanding-contentWrapper {
+                    margin-top: 0 !important;
+                    margin-bottom: 0 !important;
+                    padding: 0 !important;
+                }
+                body .HotLanding .HotLanding-subItem,
+                body .HotLanding .HotLanding-contentItem > div:not(.HotLanding-content) {
+                    padding-left: 0 !important;
+                    padding-right: 0 !important;
+                    margin-left: 0 !important;
+                    margin-right: 0 !important;
+                    border-left: none !important;
+                }
+                body .HotLanding .HotLanding-contentItem > div {
+                    padding-left: 0 !important;
+                    margin-left: 0 !important;
+                    border-left: none !important;
+                }
+                body .HotLanding .HotLanding-content,
+                body .HotLanding .HotLanding-contentWrapper > div {
+                    padding-left: 0 !important;
+                    margin-left: 0 !important;
+                    border-left: none !important;
+                }
+                body .HotLanding .Card.SearchResult-Card.AnswerItem-hotLanding {
+                    width: 100% !important;
+                    margin: 0 !important;
+                    border-radius: 8px !important;
+                    border: none !important;
+                    background-color: transparent !important;
+                    box-shadow: none !important;
+                    padding-top: 0 !important;
+                }
+                body .HotLanding .HotLanding-subItem,
+                body .HotLanding .HotLanding-subItem > div {
+                    padding-top: 0 !important;
+                    padding-bottom: 0 !important;
+                    margin: 0 !important;
+                    border: none !important;
+                    background: transparent !important;
+                }
+                body .HotLanding .HotLanding-contentItem {
+                    border-bottom: none !important;
+                    padding: 0 0 10px 0 !important;
+                    margin: 0 0 10px 0 !important;
+                }
+                body .HotLanding .HotLanding-contentItem:last-child {
+                    padding-bottom: 0 !important;
+                    margin-bottom: 0 !important;
+                }
+                html[data-theme="dark"] body .HotLanding .css-15owl46 {
+                    background: linear-gradient(135deg, rgba(85, 142, 255, 0.13), rgba(85, 142, 255, 0.04)) !important;
+                }
+                body .HotLanding .HotLanding-contentItem {
+                    border-bottom: 1px solid var(--GBK09A, #ebeced) !important;
+                    padding: 10px 0 12px !important;
+                    margin: 0 !important;
+                }
+                body .HotLanding .HotLanding-contentItem:last-child {
+                    border-bottom: none !important;
+                    padding-bottom: 0 !important;
+                }
+
+                body .App-main div:has(> .SearchTabs.SearchTab-bottomShadow) {
+                    width: 100% !important;
+                    max-width: 100% !important;
+                    background: transparent !important;
+                    margin-left: 0 !important;
+                    margin-right: 0 !important;
+                    box-shadow: none !important;
+                    border: none !important;
+                    border-radius: 10px !important;
+                    overflow: visible !important;
+                    padding-left: 0 !important;
+                    padding-right: 0 !important;
+                    box-sizing: border-box !important;
+                }
+                body .SearchTabs.SearchTab-bottomShadow {
+                    width: 100% !important;
+                    max-width: 100% !important;
+                    margin: 0 0 12px 0 !important;
+                    background-color: var(--GBK99A, #ffffff) !important;
+                    border: 1px solid var(--GBK09A, #ebeced) !important;
+                    border-radius: 10px !important;
+                    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.03), 0 4px 12px rgba(0, 0, 0, 0.03) !important;
+                    padding: 0 18px !important;
+                    box-sizing: border-box !important;
+                    overflow: hidden !important;
+                }
+                html[data-theme="dark"] body .SearchTabs.SearchTab-bottomShadow {
+                    box-shadow: 0 2px 10px rgba(0, 0, 0, 0.28) !important;
+                }
+                body .SearchTabs .SearchTabs-inner {
+                    width: 100% !important;
+                    margin: 0 !important;
+                    padding: 0 !important;
+                    display: flex !important;
+                    align-items: center !important;
+                    justify-content: space-between !important;
+                    box-sizing: border-box !important;
+                    min-width: 0 !important;
+                    height: 50px !important;
+                }
+                body .SearchTabs .SearchTabs-actions {
+                    flex: 1 1 auto !important;
+                    width: auto !important;
+                    justify-content: space-between !important;
+                    gap: 16px !important;
+                    min-width: 0 !important;
+                    height: 100% !important;
+                }
+                body .SearchTabs .Tabs {
+                    margin-right: 0 !important;
+                    flex-wrap: nowrap !important;
+                    overflow-x: auto !important;
+                    scrollbar-width: none !important;
+                    height: 100% !important;
+                    align-items: center !important;
+                }
+                body .SearchTabs .SearchTabs-searchBarContainer,
+                body .SearchTabs .SearchTabs-profile {
+                    display: none !important;
+                }
+                body .SearchTabs .SearchTabs-customFilterEntry {
+                    flex: 0 0 auto !important;
+                    margin-left: auto !important;
+                    margin-right: 0 !important;
+                    padding-left: 14px !important;
+                    border-left: 1px solid var(--GBK09A, #ebeced) !important;
+                }
+
+                body .PageHeader:not(:has(.SearchTabs)) {
+                    background: transparent !important;
+                    border: none !important;
+                    box-shadow: none !important;
+                    margin: 0 !important;
+                    border-radius: 0 !important;
+                    box-sizing: border-box !important;
+                }
+                body .PageHeader:not(:has(.SearchTabs)) > div {
+                    background: transparent !important;
+                    padding-left: 92px !important;
+                    padding-right: 0 !important;
+                    justify-content: space-between !important;
+                    box-sizing: border-box !important;
+                    display: flex !important;
+                    align-items: center !important;
+                    width: 100% !important;
+                    height: 58px !important;
+                }
+                body .PageHeader:not(:has(.SearchTabs)) > div > div:first-child {
+                    flex: 1 1 auto !important;
+                    min-width: 0 !important;
+                    overflow: hidden !important;
+                    text-overflow: ellipsis !important;
+                    white-space: nowrap !important;
+                }
+                body .PageHeader:not(:has(.SearchTabs)) h1 {
+                    font-size: 15px !important;
+                    font-weight: 600 !important;
+                    line-height: 24px !important;
+                    margin: 0 !important;
+                    color: var(--GBK02A, #191b1f) !important;
+                    overflow: hidden !important;
+                    text-overflow: ellipsis !important;
+                    white-space: nowrap !important;
+                }
+                body .PageHeader:not(:has(.SearchTabs)) > div > div:nth-child(2) {
+                    display: flex !important;
+                    align-items: center !important;
+                    gap: 12px !important;
+                    flex: 0 0 auto !important;
+                    margin-left: 24px !important;
+                    margin-right: 8px !important;
+                    width: auto !important;
+                }
+                body .PageHeader:not(:has(.SearchTabs)) > div > div:nth-child(2) .Button {
+                    margin: 0 !important;
+                }
+                html[data-theme="dark"] body .PageHeader:not(:has(.SearchTabs)) .Button {
+                    background-color: var(--GBK99A, #191b1f) !important;
+                    color: var(--GBK02A, #ffffff) !important;
+                    border-color: var(--GBK09A, #282b30) !important;
+                }
+                body .PageHeader:has(.SearchTabs) {
+                    background: transparent !important;
+                    border: none !important;
+                    border-bottom: 1px solid var(--GBK09A, #ebeced) !important;
+                    box-shadow: none !important;
+                    padding: 0 !important;
+                    margin: 0 !important;
+                    border-radius: 0 !important;
+                    box-sizing: border-box !important;
+                }
+                body .PageHeader:has(.SearchTabs) > div,
+                body .PageHeader:has(.SearchTabs) .SearchTabs,
+                body .PageHeader:has(.SearchTabs) .SearchTabs.isLogin {
+                    background: transparent !important;
+                    border: none !important;
+                    box-shadow: none !important;
+                    margin: 0 !important;
+                    border-radius: 0 !important;
+                    width: 100% !important;
+                    height: 100% !important;
+                    box-sizing: border-box !important;
+                }
+
+                body .QuestionPage > div:has(h1):not(:has(.Question-mainColumn)),
+                body .QuestionHeader {
+                    border-radius: 10px !important;
+                    border: 1px solid var(--GBK09A, #ebeced) !important;
+                    background-color: var(--GBK99A, #ffffff) !important;
+                    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.03), 0 4px 12px rgba(0, 0, 0, 0.03) !important;
+                    overflow: hidden !important;
+                    padding: 22px 24px 20px !important;
+                    margin: 0 0 14px 0 !important;
+                    min-width: 0 !important;
+                    box-sizing: border-box !important;
+                }
+                body .QuestionPage > div:has(h1):not(:has(.Question-mainColumn)) > div,
+                body .QuestionPage > div:has(h1):not(:has(.Question-mainColumn)) h1 {
+                    padding-left: 0 !important;
+                    margin-left: 0 !important;
+                    max-width: 100% !important;
+                }
+                body .Question-mainColumn {
+                    border-radius: 10px !important;
+                    border: 1px solid var(--GBK09A, #ebeced) !important;
+                    background-color: var(--GBK99A, #ffffff) !important;
+                    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.03), 0 4px 12px rgba(0, 0, 0, 0.03) !important;
+                    overflow: hidden !important;
+                    box-sizing: border-box !important;
+                }
+                html[data-theme="dark"] body .QuestionPage > div:has(h1):not(:has(.Question-mainColumn)),
+                html[data-theme="dark"] body .Question-mainColumn,
+                html[data-theme="dark"] body .Card.HotLanding {
+                    box-shadow: 0 2px 10px rgba(0, 0, 0, 0.28) !important;
+                }
+                body .Question-mainColumn .Card.AnswersNavWrapper,
+                body .Question-mainColumn > .Card {
+                    border: none !important;
+                    border-radius: 0 !important;
+                    background: transparent !important;
+                    box-shadow: none !important;
+                    margin: 0 !important;
+                    overflow: visible !important;
+                }
+                body .Question-mainColumn .AnswersNavWrapper {
+                    border-bottom: 1px solid var(--GBK09A, #ebeced) !important;
+                    padding-left: 24px !important;
+                    padding-right: 24px !important;
+                }
+                body .Question-mainColumn .List-item {
+                    padding: 20px 24px 16px !important;
+                    border-bottom: 1px solid var(--GBK09A, #ebeced) !important;
+                    border-left: none !important;
+                    border-top: none !important;
+                    border-right: none !important;
+                    margin: 0 !important;
+                    background: transparent !important;
+                }
+                body .Question-mainColumn .List-item:last-child {
+                    border-bottom: none !important;
+                }
+                body .Question-mainColumn .ContentItem-actions {
+                    padding-left: 0 !important;
+                    border-left: none !important;
+                }
+
+                html[data-theme="dark"] body .PageHeader:not(:has(.SearchTabs)),
+                html[data-theme="dark"] body .PageHeader:not(:has(.SearchTabs)) .Button--plain {
+                    background-color: transparent !important;
+                }
+            `);
+            if (OPTIONS.centerContent) {
+                rules.push(`
+                    body header.LeanAppHeaderBar > div:first-child,
+                    body .AppHeader > div:first-child {
+                        width: min(var(--zhihu-clean-width), calc(100vw - 32px)) !important;
+                        max-width: none !important;
+                        margin-left: auto !important;
+                        margin-right: auto !important;
+                        padding-left: 0 !important;
+                        padding-right: 0 !important;
+                        box-sizing: border-box !important;
+                        display: flex !important;
+                        align-items: center !important;
+                    }
+                    body header.LeanAppHeaderBar > div:first-child > a:first-child {
+                        left: 0 !important;
+                    }
+                    body header.LeanAppHeaderBar > div:first-child > div:nth-of-type(1) {
+                        flex: 1 1 auto !important;
+                        margin-left: 88px !important;
+                        margin-right: 20px !important;
+                        min-width: 0 !important;
+                        width: auto !important;
+                    }
+                    body header.LeanAppHeaderBar > div:first-child > div:nth-of-type(1) > div {
+                        width: 100% !important;
+                        max-width: 100% !important;
+                        min-width: 0 !important;
+                        justify-content: space-between !important;
+                    }
+                    body header.LeanAppHeaderBar > div:first-child > div:nth-of-type(1) .SearchBar {
+                        width: auto !important;
+                        flex: 1 1 320px !important;
+                        max-width: 460px !important;
+                        min-width: 200px !important;
+                    }
+                    body header.LeanAppHeaderBar > div:first-child > div:nth-of-type(1) .SearchBar-input {
+                        width: 100% !important;
+                        min-width: 0 !important;
+                    }
+                    body header.LeanAppHeaderBar > div:first-child > div:nth-of-type(1) .SearchBar-askContainer {
+                        flex: 0 0 auto !important;
+                        margin-left: 10px !important;
+                    }
+                    body header.LeanAppHeaderBar > div:first-child > div:last-child:not(:has(.PageHeader)) {
+                        position: static !important;
+                        left: auto !important;
+                        right: auto !important;
+                        width: auto !important;
+                        flex: 0 0 auto !important;
+                        display: flex !important;
+                        align-items: center !important;
+                    }
+                    body header.LeanAppHeaderBar > div:first-child > div:has(.PageHeader) {
+                        position: absolute !important;
+                        left: 0 !important;
+                        top: 0 !important;
+                        width: 100% !important;
+                        height: 58px !important;
+                        margin: 0 !important;
+                        padding: 0 !important;
+                        pointer-events: none !important;
+                    }
+                    body header.LeanAppHeaderBar > div:first-child > div:has(.PageHeader) .PageHeader,
+                    body header.LeanAppHeaderBar > div:first-child > div:has(.PageHeader) .PageHeader * {
+                        pointer-events: auto !important;
+                    }
+                `);
+            }
         }
 
         const nextRules = rules.join('\n');
@@ -918,8 +2282,72 @@
     }
 
     document.addEventListener('click', function (event) {
+        if (isProgrammaticAction) return;
+        if (OPTIONS.panelOpen) {
+            const target = event.target;
+            if (target instanceof Element && !target.closest('#' + PANEL_ID + ', #' + TOGGLE_ID)) {
+                setPanelOpen(false);
+            }
+            return;
+        }
         if (isBlankSide(event)) collapseVisibleAnswer();
+        if (isClickForCommentCollapse(event)) collapseOpenComments();
     }, false);
+
+    function isInteractiveInComments(el) {
+        return !!(el && el.closest('button, a, input, textarea, select, label, [role="button"], [contenteditable="true"], .Pagination, .Comments-container-loading'));
+    }
+
+    function isClickForCommentCollapse(event) {
+        if (!OPTIONS.clickCollapseComment || isProgrammaticAction) return false;
+        if (event.clientX === 0 && event.clientY === 0) return false;
+        if (!Number.isFinite(event.clientX)) return false;
+        const target = event.target;
+        if (!(target instanceof Element)) return false;
+        if (target.closest('#' + PANEL_ID + ', #' + TOGGLE_ID)) return false;
+        if (target.closest('.Comments-container') && !isInteractiveInComments(target)) {
+            return true;
+        }
+        if (target.closest('button, a, input, textarea, select, label, [role="button"]')) return false;
+        const width = window.innerWidth;
+        if (width <= 900) return false;
+        const margin = Math.max((width - (OPTIONS.contentWidth || 1000)) / 2, 40);
+        return event.clientX >= 0 && (event.clientX < margin || event.clientX > (width - margin));
+    }
+
+    function collapseOpenComments() {
+        if (isProgrammaticAction) return 0;
+        const btns = [];
+        for (const el of document.querySelectorAll('button.ContentItem-action, button, [role="button"]')) {
+            if (!isRendered(el)) continue;
+            if (cleanBtnText(el) === '收起评论') btns.push(el);
+        }
+        if (!btns.length) return 0;
+        isProgrammaticAction = true;
+        let clicked = 0;
+        try {
+            for (const b of btns) {
+                if (!isRendered(b)) continue;
+                try { b.click(); clicked++; } catch (e) {}
+            }
+        } finally {
+            isProgrammaticAction = false;
+        }
+        return clicked;
+    }
+
+    document.addEventListener('keydown', function (event) {
+        if (event.key !== 'Escape' || !OPTIONS.panelOpen) return;
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        const panel = document.getElementById(PANEL_ID);
+        const input = panel && panel.querySelector('.zcv-search input');
+        if (input && input.value) {
+            clearPanelSearch(panel, false);
+            return;
+        }
+        setPanelOpen(false);
+    }, true);
 
     apply(true);
     ensurePanel();
@@ -941,5 +2369,18 @@
         childList: true,
         subtree: true,
         characterData: true
+    });
+
+    window.addEventListener('scroll', function () {
+        if (!OPTIONS.centerContent) return;
+        if (scrollHeaderTick) return;
+        scrollHeaderTick = true;
+        requestAnimationFrame(function () {
+            scrollHeaderTick = false;
+            syncPageHeader(OPTIONS.contentWidth || 1000);
+        });
+    }, { passive: true });
+    window.addEventListener('resize', function () {
+        syncPageHeader(OPTIONS.contentWidth || 1000);
     });
 })();
